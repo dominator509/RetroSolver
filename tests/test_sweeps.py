@@ -228,20 +228,40 @@ class SweepBatchTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("stdout", log)
 
-    def test_plausibility_ceiling_independent_of_target(self):
-        # Caller-loose target 1000 no longer caps 999; the spot-computed
-        # ceiling (100*2*(10+20)/10 = 600% of pot) still rejects it.
-        self.set_convergence(999.0)
-        self.mutate_manifest(lambda m: m["spots"][0]["spot"].__setitem__("accuracy_target", 1000.0))
-        rc, log = self.verify_tier()
-        self.assertEqual(rc, 1)
-        self.assertIn("ceiling", log)
-
-    def test_under_ceiling_with_loose_target_passes(self):
-        self.set_convergence(500.0)
-        self.mutate_manifest(lambda m: m["spots"][0]["spot"].__setitem__("accuracy_target", 1000.0))
+    def test_tier_cap_boundary(self):
+        # The recorded tier acceptance cap is 0.5% of pot: at it passes,
+        # just over it fails, whatever the manifest asks for.
+        self.set_convergence(0.5)
         rc, log = self.verify_tier()
         self.assertEqual(rc, 0, log)
+        self.set_convergence(0.51)
+        rc, log = self.verify_tier()
+        self.assertEqual(rc, 1)
+        self.assertIn("exploitability", log)
+
+    def test_manifest_target_may_not_loosen_cap(self):
+        # A looser manifest target fails the spot even when the logged
+        # figure is itself under the cap.
+        self.set_convergence(0.3)
+        self.mutate_manifest(lambda m: m["spots"][0]["spot"].__setitem__("accuracy_target", 1.0))
+        rc, log = self.verify_tier()
+        self.assertEqual(rc, 1)
+        self.assertIn("loosens", log)
+
+    def test_tighter_manifest_target_applies(self):
+        self.mutate_manifest(lambda m: m["spots"][0]["spot"].__setitem__("accuracy_target", 0.25))
+        self.set_convergence(0.4)
+        rc, log = self.verify_tier()
+        self.assertEqual(rc, 1)
+        self.assertIn("exploitability", log)
+        self.set_convergence(0.1)
+        rc, log = self.verify_tier()
+        self.assertEqual(rc, 0, log)
+
+    def test_plausibility_ceiling_is_diagnostic(self):
+        # With the 0.5% cap enforced the ceiling cannot fire on a verdict;
+        # it stays as a labeled diagnostic guard. Check its arithmetic.
+        self.assertEqual(verify_tier.plausibility_ceiling_pct(10, 20), 600.0)
 
     # Child traversal and total-bound overflow
     def test_malformed_childrens_fails_evsweep(self):

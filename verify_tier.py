@@ -14,13 +14,22 @@ pack. It re-checks, from the batch's own files:
   * a convergence figure exists (tmp_log.txt or solve_stdout.log), is finite
     and not negative (zero is a legitimately converged run), and is at or
     under the spot's accuracy target
-  * units: when both convergence sources exist they must agree (the check in
-    extract.read_convergence); independent of any requested target, the
-    logged figure must also clear a plausibility ceiling computed from the
-    spot itself, 100 * 2 * (pot + effective_stack) / pot, the most the game
-    can possibly move per player summed over both players. A figure past
-    that ceiling is in the wrong units or is garbage, whatever target a
-    caller asked for
+  * the tier acceptance cap: the program's documented accuracy target is
+    0.5% of pot (acceptance record: retrosolver_pipeline/validator_v2.py
+    documents 0.5% of pot as the program target and accepts exploitability
+    only at or under the stated target). A manifest accuracy_target may be
+    TIGHTER than 0.5% of pot, never looser; a looser manifest target fails
+    the spot no matter what the log says. Units: the logged figure is in
+    percent of pot on both sources (extract.py's tmp_log "exploitibility"
+    and stdout "precent" lines), the same units as the cap
+  * units cross-check: when both convergence sources exist they must agree
+    (the check in extract.read_convergence). Diagnostic guard, separate
+    from acceptance: the logged figure must also clear a plausibility
+    ceiling computed from the spot itself, 100 * 2 * (pot +
+    effective_stack) / pot, the most the game can possibly move per player
+    summed over both players. With the 0.5% cap enforced this ceiling
+    cannot fire in practice; it stays as labeled diagnostic defense in
+    depth against wrong-unit figures
   * no spot folders sit in spots/ outside the manifest
 Everything is recomputed from files; no runner or supervisor claim is trusted.
 All checks fail closed: empty or malformed inputs are failures, never passes.
@@ -35,6 +44,20 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from retrosolver_pipeline.canonical import file_sha256  # noqa: E402
 from retrosolver_pipeline.extract import SYNTHETIC_MARKER, Reject, read_convergence  # noqa: E402
+
+# Tier acceptance cap, in percent of pot. Acceptance record:
+# retrosolver_pipeline/validator_v2.py documents 0.5% of pot as the
+# program's accuracy target and accepts an exploitability figure only at
+# or under the stated target. A manifest spot may ask for tighter, never
+# looser. Units match the logged figure (percent of pot).
+TIER_ACCEPTANCE_CAP_PCT_OF_POT = 0.5
+
+
+def plausibility_ceiling_pct(pot, effective_stack):
+    """Diagnostic guard only (not the acceptance bar): the most the game can
+    move, summed over both players, as a percent of pot. A logged
+    convergence figure past this is in the wrong units or is garbage."""
+    return 100.0 * 2.0 * (pot + effective_stack) / pot
 
 
 def load_manifest(batch_dir):
@@ -106,7 +129,12 @@ def check_spot(batch_dir, mspot, allow_synthetic):
                 failures.append("%s: synthetic test fixture, not solver output" % sid)
         except (ValueError, UnicodeDecodeError) as e:
             failures.append("%s: output_result.json unparsable: %s" % (sid, e))
-    if _positive_finite(spot.get("accuracy_target")):
+    target_ok = _positive_finite(spot.get("accuracy_target"))
+    if target_ok and spot["accuracy_target"] > TIER_ACCEPTANCE_CAP_PCT_OF_POT:
+        failures.append("%s: manifest accuracy_target %r%% of pot loosens the tier acceptance cap %r%% of pot"
+                        % (sid, spot["accuracy_target"], TIER_ACCEPTANCE_CAP_PCT_OF_POT))
+        target_ok = False
+    if target_ok:
         try:
             conv = read_convergence(spot_dir, spot["accuracy_target"])
         except Reject as e:
@@ -118,12 +146,11 @@ def check_spot(batch_dir, mspot, allow_synthetic):
             elif value < 0:
                 failures.append("%s: logged convergence %r%% of pot is negative; impossible for a real solve"
                                 % (sid, value))
-            elif _positive_finite(spot.get("pot")) and _positive_finite(spot.get("effective_stack")):
-                ceiling = 100.0 * 2.0 * (spot["pot"] + spot["effective_stack"]) / spot["pot"]
-                if value > ceiling:
-                    failures.append("%s: logged convergence %r%% of pot exceeds the plausibility ceiling %.6g%% "
-                                    "(100*2*(pot+effective_stack)/pot); wrong units or garbage, independent of "
-                                    "any requested target" % (sid, value, ceiling))
+            elif _positive_finite(spot.get("pot")) and _positive_finite(spot.get("effective_stack")) \
+                    and value > plausibility_ceiling_pct(spot["pot"], spot["effective_stack"]):
+                failures.append("%s: diagnostic: logged convergence %r%% of pot exceeds the plausibility "
+                                "ceiling %.6g%% (100*2*(pot+effective_stack)/pot); wrong units or garbage"
+                                % (sid, value, plausibility_ceiling_pct(spot["pot"], spot["effective_stack"])))
     return failures
 
 
