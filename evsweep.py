@@ -14,6 +14,12 @@ for a real solve and means the output file is corrupt (truncated write,
 mixed-up spot folder, bad dump). This is a coarse sanity bound, not a
 tightness claim.
 
+Fail-closed rules: an empty or malformed manifest, a duplicate spot_id, a
+non-positive or non-finite pot/effective_stack, a malformed EV block, and a
+tree mixing EV-bearing and EV-less action nodes are all failures. A genuine
+frequencies-only tree (no action node carries an "evs" key at all) is a
+distinct outcome: a failure by default, skippable only with --allow-no-evs.
+
 This script reads only the batch's own files: manifest.json for the spot
 list, pot and effective stack, and each spot's output_result.json for the
 EVs. It produces no strategy numbers and changes nothing.
@@ -27,56 +33,118 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from retrosolver_pipeline.extract import SYNTHETIC_MARKER  # noqa: E402
 
 
-def _walk(node, path, out):
-    """Collect (path, combo, action_index, value) for every EV in the tree."""
+def load_manifest(batch_dir):
+    """Return (spots, error). Rejects missing, malformed, empty and duplicated manifests."""
+    path = os.path.join(batch_dir, "manifest.json")
+    if not os.path.isfile(path):
+        return None, "manifest.json not found in %s" % batch_dir
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+    except (ValueError, UnicodeDecodeError) as e:
+        return None, "manifest.json unparsable: %s" % e
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("spots"), list):
+        return None, "manifest.json has no spots list"
+    spots = manifest["spots"]
+    if not spots:
+        return None, "manifest spots list is empty; an empty batch is a failure, not a pass"
+    seen = set()
+    for m in spots:
+        if not isinstance(m, dict) or not isinstance(m.get("spot"), dict) \
+                or not isinstance(m["spot"].get("spot_id"), str):
+            return None, "manifest spot entry lacks a spot_id"
+        sid = m["spot"]["spot_id"]
+        if sid in seen:
+            return None, "duplicate spot_id %r in manifest" % sid
+        seen.add(sid)
+        if not isinstance(m.get("expected_output_file"), str):
+            return None, "spot %s: manifest lacks expected_output_file" % sid
+    return spots, None
+
+
+def _positive_finite(x):
+    return not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x) and x > 0
+
+
+def _walk(node, path, entries, freq_only_paths, failures):
+    """Walk the tree. Collect valid EVs, note EV-less action nodes, fail malformed EV blocks."""
     if not isinstance(node, dict):
         return
-    evs_block = node.get("evs")
-    if isinstance(evs_block, dict) and isinstance(evs_block.get("evs"), dict):
-        for combo, vec in evs_block["evs"].items():
-            if isinstance(vec, list):
-                for i, v in enumerate(vec):
-                    out.append(("/".join(path) or "<root>", combo, i, v))
+    if node.get("node_type") == "action_node":
+        where = "/".join(path) or "<root>"
+        actions = node.get("actions")
+        if "evs" not in node:
+            freq_only_paths.append(where)
+        else:
+            evs_block = node["evs"]
+            ok = isinstance(evs_block, dict) and isinstance(evs_block.get("evs"), dict) and evs_block["evs"]
+            if ok and isinstance(actions, list) and evs_block.get("actions") != actions:
+                ok = False
+            if not ok:
+                failures.append("%s: malformed EV block (not a non-empty evs map matching the node actions)" % where)
+            else:
+                n = len(actions)
+                for combo, vec in evs_block["evs"].items():
+                    if not isinstance(vec, list) or len(vec) != n:
+                        failures.append("%s: malformed EV block (combo %r is not a list of %d)" % (where, combo, n))
+                        continue
+                    for i, v in enumerate(vec):
+                        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                            failures.append("%s: malformed EV block (%s action %d: non-finite or non-numeric %r)"
+                                            % (where, combo, i, v))
+                            continue
+                        entries.append((where, combo, i, v))
     kids = node.get("childrens")
     if isinstance(kids, dict):
         for act in sorted(kids):
-            _walk(kids[act], path + [act], out)
+            _walk(kids[act], path + [act], entries, freq_only_paths, failures)
 
 
 def sweep_spot(batch_dir, mspot, allow_synthetic):
-    """Return (failures, max_abs, bound, ev_count) for one manifest spot."""
+    """Return (status, failures, max_abs, bound, ev_count).
+
+    status is "swept", "freq_only" (a whole tree with no EV keys; failures
+    empty) or "failed" (failures lists the reasons).
+    """
     spot = mspot["spot"]
     sid = spot.get("spot_id", "<missing spot_id>")
     failures = []
-    try:
-        bound = float(spot["pot"]) + float(spot["effective_stack"])
-    except (KeyError, TypeError, ValueError):
-        return ["%s: manifest spot lacks pot/effective_stack" % sid], 0.0, None, 0
+    pot, stack = spot.get("pot"), spot.get("effective_stack")
+    if not _positive_finite(pot) or not _positive_finite(stack):
+        return "failed", ["%s: manifest pot/effective_stack must be finite positive numbers, got %r/%r"
+                          % (sid, pot, stack)], 0.0, None, 0
+    bound = float(pot) + float(stack)
     out_path = os.path.join(batch_dir, *mspot["expected_output_file"].split("/"))
     if not os.path.isfile(out_path):
-        return ["%s: %s not found" % (sid, mspot["expected_output_file"])], 0.0, bound, 0
+        return "failed", ["%s: %s not found" % (sid, mspot["expected_output_file"])], 0.0, bound, 0
     try:
         with open(out_path, "r", encoding="utf-8") as f:
             tree = json.load(f)
     except (ValueError, UnicodeDecodeError) as e:
-        return ["%s: output_result.json unparsable: %s" % (sid, e)], 0.0, bound, 0
+        return "failed", ["%s: output_result.json unparsable: %s" % (sid, e)], 0.0, bound, 0
+    if not isinstance(tree, dict):
+        return "failed", ["%s: output_result.json top level is not an object" % sid], 0.0, bound, 0
     if tree.get(SYNTHETIC_MARKER) and not allow_synthetic:
-        return ["%s: synthetic test fixture, not solver output" % sid], 0.0, bound, 0
-    entries = []
-    _walk(tree, [], entries)
+        return "failed", ["%s: synthetic test fixture, not solver output" % sid], 0.0, bound, 0
+    entries, freq_only_paths = [], []
+    _walk(tree, [], entries, freq_only_paths, failures)
+    if failures:
+        return "failed", failures, 0.0, bound, len(entries)
+    if not entries and freq_only_paths:
+        return "freq_only", [], 0.0, bound, 0
     if not entries:
-        return ["%s: no EV blocks in output; sweep says nothing" % sid], 0.0, bound, 0
+        return "failed", ["%s: no action nodes in output" % sid], 0.0, bound, 0
+    if freq_only_paths:
+        return "failed", ["%s: %s has no EV block while other action nodes do (mixed output)"
+                          % (sid, freq_only_paths[0])], 0.0, bound, len(entries)
     max_abs = 0.0
     for path, combo, i, v in entries:
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
-            failures.append("%s: %s %s action %d: non-finite or non-numeric EV %r" % (sid, path, combo, i, v))
-            continue
         if abs(v) > max_abs:
             max_abs = abs(v)
         if abs(v) > bound:
             failures.append("%s: %s %s action %d: |EV| %.6g > pot+effective_stack %.6g (impossible)"
                             % (sid, path, combo, i, v, bound))
-    return failures, max_abs, bound, len(entries)
+    return ("failed" if failures else "swept"), failures, max_abs, bound, len(entries)
 
 
 def main(argv=None):
@@ -87,19 +155,23 @@ def main(argv=None):
     if len(argv) != 1:
         print(__doc__)
         return 1
-    batch_dir = argv[0]
-    with open(os.path.join(batch_dir, "manifest.json"), "r", encoding="utf-8") as f:
-        manifest = json.load(f)
+    spots, err = load_manifest(argv[0])
+    if err:
+        print("[violation] %s" % err)
+        print("[evsweep] 0 swept, 0 unswept, 1 violation(s)")
+        return 1
     total_failures = []
     swept = unswept = 0
-    for mspot in manifest["spots"]:
-        sid = mspot["spot"].get("spot_id", "<missing spot_id>")
-        failures, max_abs, bound, ev_count = sweep_spot(batch_dir, mspot, allow_synthetic)
-        if failures:
-            if ev_count == 0 and allow_no_evs and all("no EV blocks" in x for x in failures):
-                unswept += 1
-                print("[no-evs] %s: frequencies-only output, not swept" % sid)
-                continue
+    for mspot in spots:
+        sid = mspot["spot"]["spot_id"]
+        status, failures, max_abs, bound, ev_count = sweep_spot(argv[0], mspot, allow_synthetic)
+        if status == "freq_only" and allow_no_evs:
+            unswept += 1
+            print("[no-evs] %s: frequencies-only output, not swept" % sid)
+        elif status == "freq_only":
+            total_failures.append("%s: no EV blocks in output; sweep says nothing" % sid)
+            print("[violation] %s: no EV blocks in output; sweep says nothing" % sid)
+        elif status == "failed":
             total_failures.extend(failures)
             for x in failures:
                 print("[violation] %s" % x)

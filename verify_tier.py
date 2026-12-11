@@ -6,6 +6,8 @@ Exit 0 = batch complete and clean, 1 = any problem.
 
 Run this on a finished batch directory before extract_pack_v2.py builds a tier
 pack. It re-checks, from the batch's own files:
+  * the manifest itself: non-empty, no duplicate spot_id, sane structure
+  * pot, effective_stack and accuracy_target are finite positive numbers
   * input.txt exists and its sha256 matches the manifest (no edited inputs)
   * solver_exit_code.txt exists and reads 0 (no failed or interrupted solves)
   * output_result.json exists and parses as a JSON object
@@ -13,10 +15,12 @@ pack. It re-checks, from the batch's own files:
     under the spot's accuracy target
   * no spot folders sit in spots/ outside the manifest
 Everything is recomputed from files; no runner or supervisor claim is trusted.
+All checks fail closed: empty or malformed inputs are failures, never passes.
 This gate says nothing about EV sanity (evsweep.py) or pack acceptance
 (retrosolver_pipeline.validator_v2): those are separate gates.
 """
 import json
+import math
 import os
 import sys
 
@@ -25,11 +29,48 @@ from retrosolver_pipeline.canonical import file_sha256  # noqa: E402
 from retrosolver_pipeline.extract import SYNTHETIC_MARKER, Reject, read_convergence  # noqa: E402
 
 
+def load_manifest(batch_dir):
+    """Return (spots, error). Rejects missing, malformed, empty and duplicated manifests."""
+    path = os.path.join(batch_dir, "manifest.json")
+    if not os.path.isfile(path):
+        return None, "manifest.json not found in %s" % batch_dir
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+    except (ValueError, UnicodeDecodeError) as e:
+        return None, "manifest.json unparsable: %s" % e
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("spots"), list):
+        return None, "manifest.json has no spots list"
+    spots = manifest["spots"]
+    if not spots:
+        return None, "manifest spots list is empty; an empty batch is a failure, not a pass"
+    seen = set()
+    for m in spots:
+        if not isinstance(m, dict) or not isinstance(m.get("spot"), dict) \
+                or not isinstance(m["spot"].get("spot_id"), str):
+            return None, "manifest spot entry lacks a spot_id"
+        sid = m["spot"]["spot_id"]
+        if sid in seen:
+            return None, "duplicate spot_id %r in manifest" % sid
+        seen.add(sid)
+        for k in ("input_file", "input_sha256", "expected_output_file"):
+            if not isinstance(m.get(k), str):
+                return None, "spot %s: manifest lacks %s" % (sid, k)
+    return spots, None
+
+
+def _positive_finite(x):
+    return not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x) and x > 0
+
+
 def check_spot(batch_dir, mspot, allow_synthetic):
     """Return a list of failure strings for one manifest spot ([] = clean)."""
     spot = mspot["spot"]
     sid = spot.get("spot_id", "<missing spot_id>")
     failures = []
+    for k in ("pot", "effective_stack", "accuracy_target"):
+        if not _positive_finite(spot.get(k)):
+            failures.append("%s: manifest %s must be a finite positive number, got %r" % (sid, k, spot.get(k)))
     in_path = os.path.join(batch_dir, *mspot["input_file"].split("/"))
     if not os.path.isfile(in_path):
         failures.append("%s: input.txt not found" % sid)
@@ -57,12 +98,11 @@ def check_spot(batch_dir, mspot, allow_synthetic):
                 failures.append("%s: synthetic test fixture, not solver output" % sid)
         except (ValueError, UnicodeDecodeError) as e:
             failures.append("%s: output_result.json unparsable: %s" % (sid, e))
-    try:
-        read_convergence(spot_dir, spot["accuracy_target"])
-    except Reject as e:
-        failures.append("%s: %s" % (sid, e.detail))
-    except (KeyError, TypeError):
-        failures.append("%s: manifest spot lacks accuracy_target" % sid)
+    if _positive_finite(spot.get("accuracy_target")):
+        try:
+            read_convergence(spot_dir, spot["accuracy_target"])
+        except Reject as e:
+            failures.append("%s: %s" % (sid, e.detail))
     return failures
 
 
@@ -74,12 +114,14 @@ def main(argv=None):
         print(__doc__)
         return 1
     batch_dir = argv[0]
-    with open(os.path.join(batch_dir, "manifest.json"), "r", encoding="utf-8") as f:
-        manifest = json.load(f)
-    mspots = manifest["spots"]
+    spots, err = load_manifest(batch_dir)
+    if err:
+        print("[fail] %s" % err)
+        print("[verify_tier] 0/0 spots clean, 1 problem(s)")
+        return 1
     total_failures = []
     clean = 0
-    for mspot in mspots:
+    for mspot in spots:
         failures = check_spot(batch_dir, mspot, allow_synthetic)
         if failures:
             total_failures.extend(failures)
@@ -89,12 +131,12 @@ def main(argv=None):
             clean += 1
     spots_dir = os.path.join(batch_dir, "spots")
     if os.path.isdir(spots_dir):
-        expected = {m["spot"].get("spot_id") for m in mspots}
+        expected = {m["spot"]["spot_id"] for m in spots}
         for name in sorted(os.listdir(spots_dir)):
             if name not in expected:
                 total_failures.append("spots/%s is not in the manifest" % name)
                 print("[fail] spots/%s is not in the manifest" % name)
-    print("[verify_tier] %d/%d spots clean, %d problem(s)" % (clean, len(mspots), len(total_failures)))
+    print("[verify_tier] %d/%d spots clean, %d problem(s)" % (clean, len(spots), len(total_failures)))
     return 1 if total_failures else 0
 
 
