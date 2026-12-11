@@ -11,8 +11,16 @@ pack. It re-checks, from the batch's own files:
   * input.txt exists and its sha256 matches the manifest (no edited inputs)
   * solver_exit_code.txt exists and reads 0 (no failed or interrupted solves)
   * output_result.json exists and parses as a JSON object
-  * a convergence figure exists (tmp_log.txt or solve_stdout.log) and is at or
+  * a convergence figure exists (tmp_log.txt or solve_stdout.log), is finite
+    and not negative (zero is a legitimately converged run), and is at or
     under the spot's accuracy target
+  * units: when both convergence sources exist they must agree (the check in
+    extract.read_convergence); independent of any requested target, the
+    logged figure must also clear a plausibility ceiling computed from the
+    spot itself, 100 * 2 * (pot + effective_stack) / pot, the most the game
+    can possibly move per player summed over both players. A figure past
+    that ceiling is in the wrong units or is garbage, whatever target a
+    caller asked for
   * no spot folders sit in spots/ outside the manifest
 Everything is recomputed from files; no runner or supervisor claim is trusted.
 All checks fail closed: empty or malformed inputs are failures, never passes.
@@ -100,9 +108,22 @@ def check_spot(batch_dir, mspot, allow_synthetic):
             failures.append("%s: output_result.json unparsable: %s" % (sid, e))
     if _positive_finite(spot.get("accuracy_target")):
         try:
-            read_convergence(spot_dir, spot["accuracy_target"])
+            conv = read_convergence(spot_dir, spot["accuracy_target"])
         except Reject as e:
             failures.append("%s: %s" % (sid, e.detail))
+        else:
+            value = conv["exploitability_pct_of_pot"]
+            if not math.isfinite(value):
+                failures.append("%s: logged convergence is not finite: %r" % (sid, value))
+            elif value < 0:
+                failures.append("%s: logged convergence %r%% of pot is negative; impossible for a real solve"
+                                % (sid, value))
+            elif _positive_finite(spot.get("pot")) and _positive_finite(spot.get("effective_stack")):
+                ceiling = 100.0 * 2.0 * (spot["pot"] + spot["effective_stack"]) / spot["pot"]
+                if value > ceiling:
+                    failures.append("%s: logged convergence %r%% of pot exceeds the plausibility ceiling %.6g%% "
+                                    "(100*2*(pot+effective_stack)/pot); wrong units or garbage, independent of "
+                                    "any requested target" % (sid, value, ceiling))
     return failures
 
 

@@ -198,6 +198,86 @@ class SweepBatchTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("not in the manifest", log)
 
+    def set_convergence(self, value, stdout_value=None):
+        spot_dir = os.path.join(self.batch, "spots", SID)
+        with open(os.path.join(spot_dir, "tmp_log.txt"), "w") as f:
+            f.write(json.dumps({"iteration": 10, "exploitibility": value}) + "\n")
+        with open(os.path.join(spot_dir, "solve_stdout.log"), "w") as f:
+            f.write("Total exploitability %s precent\n" % (value if stdout_value is None else stdout_value))
+
+    # Convergence sign, units and plausibility ceiling
+    def test_zero_convergence_passes_verify_tier(self):
+        self.set_convergence(0.0)
+        rc, log = self.verify_tier()
+        self.assertEqual(rc, 0, log)
+
+    def test_negative_convergence_fails_verify_tier(self):
+        self.set_convergence(-1.0)
+        rc, log = self.verify_tier()
+        self.assertEqual(rc, 1)
+        self.assertIn("negative", log)
+
+    def test_nonfinite_convergence_fails_verify_tier(self):
+        self.set_convergence(float("nan"))
+        self.assertEqual(self.verify_tier()[0], 1)
+
+    def test_convergence_source_mismatch_fails_verify_tier(self):
+        # tmp_log and stdout disagree: the units confirmation rejects it
+        self.set_convergence(0.4, stdout_value=0.004)
+        rc, log = self.verify_tier()
+        self.assertEqual(rc, 1)
+        self.assertIn("stdout", log)
+
+    def test_plausibility_ceiling_independent_of_target(self):
+        # Caller-loose target 1000 no longer caps 999; the spot-computed
+        # ceiling (100*2*(10+20)/10 = 600% of pot) still rejects it.
+        self.set_convergence(999.0)
+        self.mutate_manifest(lambda m: m["spots"][0]["spot"].__setitem__("accuracy_target", 1000.0))
+        rc, log = self.verify_tier()
+        self.assertEqual(rc, 1)
+        self.assertIn("ceiling", log)
+
+    def test_under_ceiling_with_loose_target_passes(self):
+        self.set_convergence(500.0)
+        self.mutate_manifest(lambda m: m["spots"][0]["spot"].__setitem__("accuracy_target", 1000.0))
+        rc, log = self.verify_tier()
+        self.assertEqual(rc, 0, log)
+
+    # Child traversal and total-bound overflow
+    def test_malformed_childrens_fails_evsweep(self):
+        self.mutate_output(lambda t: t.__setitem__("childrens", "junk"))
+        rc, log = self.evsweep()
+        self.assertEqual(rc, 1)
+        self.assertIn("childrens", log)
+
+    def test_non_dict_child_fails_evsweep(self):
+        self.mutate_output(lambda t: t["childrens"].__setitem__("BET 5.000000", "junk"))
+        rc, log = self.evsweep()
+        self.assertEqual(rc, 1)
+        self.assertIn("malformed child", log)
+
+    def test_nonfinite_total_bound_fails_evsweep(self):
+        def big(m):
+            m["spots"][0]["spot"]["pot"] = 1e308
+            m["spots"][0]["spot"]["effective_stack"] = 1e308
+        self.mutate_manifest(big)
+        rc, log = self.evsweep()
+        self.assertEqual(rc, 1)
+        self.assertIn("non-finite", log)
+
+    # EV/strategy combo coverage
+    def test_ev_strategy_coverage_mismatch_fails_evsweep(self):
+        self.mutate_output(lambda t: t["evs"]["evs"].__setitem__("AhAd", [1.0, 2.0]))
+        rc, log = self.evsweep()
+        self.assertEqual(rc, 1)
+        self.assertIn("differ from strategy", log)
+
+    def test_evs_without_strategy_block_fails_evsweep(self):
+        self.mutate_output(lambda t: t.pop("strategy"))
+        rc, log = self.evsweep()
+        self.assertEqual(rc, 1)
+        self.assertIn("coverage", log)
+
     # Synthetic marker is refused without the flag
     def test_synthetic_refused_without_flag(self):
         self.assertEqual(quiet(evsweep.main, [self.batch])[0], 1)

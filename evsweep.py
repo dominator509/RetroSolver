@@ -14,11 +14,21 @@ for a real solve and means the output file is corrupt (truncated write,
 mixed-up spot folder, bad dump). This is a coarse sanity bound, not a
 tightness claim.
 
+Coverage: on every action node that carries EVs, the EV combos must be
+exactly the strategy combos (the same gate extract.parse_action_node applies
+as EV_COMBO_MISMATCH). A node with EVs but no readable strategy block is a
+failure, because coverage cannot be verified there. This script does NOT
+replace the extractor's other gates (combo syntax, board overlap, frequency
+sums): those run in extract.parse_action_node during pack build.
+
 Fail-closed rules: an empty or malformed manifest, a duplicate spot_id, a
-non-positive or non-finite pot/effective_stack, a malformed EV block, and a
-tree mixing EV-bearing and EV-less action nodes are all failures. A genuine
-frequencies-only tree (no action node carries an "evs" key at all) is a
-distinct outcome: a failure by default, skippable only with --allow-no-evs.
+non-positive or non-finite pot/effective_stack (or a bound that overflows to
+a non-finite total), a malformed EV block, malformed child traversal (a
+"childrens" value that is not an object, or a child that is not an object),
+and a tree mixing EV-bearing and EV-less action nodes are all failures. A
+genuine frequencies-only tree (no action node carries an "evs" key at all)
+is a distinct outcome: a failure by default, skippable only with
+--allow-no-evs.
 
 This script reads only the batch's own files: manifest.json for the spot
 list, pot and effective stack, and each spot's output_result.json for the
@@ -66,12 +76,20 @@ def _positive_finite(x):
     return not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x) and x > 0
 
 
+def _strategy_combos(node):
+    strat = node.get("strategy")
+    if isinstance(strat, dict) and isinstance(strat.get("strategy"), dict) and strat["strategy"]:
+        return set(strat["strategy"])
+    return None
+
+
 def _walk(node, path, entries, freq_only_paths, failures):
-    """Walk the tree. Collect valid EVs, note EV-less action nodes, fail malformed EV blocks."""
+    """Walk the tree. Collect valid EVs, note EV-less action nodes, fail malformed structure."""
     if not isinstance(node, dict):
+        failures.append("%s: malformed child node (not an object)" % ("/".join(path) or "<root>"))
         return
+    where = "/".join(path) or "<root>"
     if node.get("node_type") == "action_node":
-        where = "/".join(path) or "<root>"
         actions = node.get("actions")
         if "evs" not in node:
             freq_only_paths.append(where)
@@ -83,10 +101,15 @@ def _walk(node, path, entries, freq_only_paths, failures):
             if not ok:
                 failures.append("%s: malformed EV block (not a non-empty evs map matching the node actions)" % where)
             else:
-                n = len(actions)
+                strat_combos = _strategy_combos(node)
+                if strat_combos is None:
+                    failures.append("%s: EVs present but no readable strategy block; combo coverage unverifiable" % where)
+                elif set(evs_block["evs"]) != strat_combos:
+                    failures.append("%s: EV combos differ from strategy combos" % where)
+                n = len(actions) if isinstance(actions, list) else None
                 for combo, vec in evs_block["evs"].items():
-                    if not isinstance(vec, list) or len(vec) != n:
-                        failures.append("%s: malformed EV block (combo %r is not a list of %d)" % (where, combo, n))
+                    if not isinstance(vec, list) or (n is not None and len(vec) != n):
+                        failures.append("%s: malformed EV block (combo %r is not a list of %s)" % (where, combo, n))
                         continue
                     for i, v in enumerate(vec):
                         if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
@@ -94,10 +117,13 @@ def _walk(node, path, entries, freq_only_paths, failures):
                                             % (where, combo, i, v))
                             continue
                         entries.append((where, combo, i, v))
-    kids = node.get("childrens")
-    if isinstance(kids, dict):
-        for act in sorted(kids):
-            _walk(kids[act], path + [act], entries, freq_only_paths, failures)
+    if "childrens" in node:
+        kids = node["childrens"]
+        if not isinstance(kids, dict):
+            failures.append("%s: malformed childrens (not an object)" % where)
+        else:
+            for act in sorted(kids):
+                _walk(kids[act], path + [act], entries, freq_only_paths, failures)
 
 
 def sweep_spot(batch_dir, mspot, allow_synthetic):
@@ -114,6 +140,9 @@ def sweep_spot(batch_dir, mspot, allow_synthetic):
         return "failed", ["%s: manifest pot/effective_stack must be finite positive numbers, got %r/%r"
                           % (sid, pot, stack)], 0.0, None, 0
     bound = float(pot) + float(stack)
+    if not math.isfinite(bound):
+        return "failed", ["%s: pot+effective_stack overflows to a non-finite bound from %r/%r"
+                          % (sid, pot, stack)], 0.0, None, 0
     out_path = os.path.join(batch_dir, *mspot["expected_output_file"].split("/"))
     if not os.path.isfile(out_path):
         return "failed", ["%s: %s not found" % (sid, mspot["expected_output_file"])], 0.0, bound, 0
