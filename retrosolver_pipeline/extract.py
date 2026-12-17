@@ -180,11 +180,12 @@ def extract_spot(batch_dir, mspot, solver, allow_synthetic=False, frequencies_on
     if file_sha256(in_path) != mspot["input_sha256"]:
         raise Reject("INPUT_TAMPERED", "input.txt hash differs from manifest")
     code_path = os.path.join(spot_dir, "solver_exit_code.txt")
-    if os.path.isfile(code_path):
-        with open(code_path, "r", encoding="utf-8", errors="replace") as f:
-            code = f.read().strip()
-        if code != "0":
-            raise Reject("SOLVER_FAILED", "console_solver exit code %s" % code)
+    if not os.path.isfile(code_path):
+        raise Reject("MISSING_EXIT_CODE", "solver_exit_code.txt is missing (the solve never ran or was interrupted)")
+    with open(code_path, "r", encoding="utf-8", errors="replace") as f:
+        code = f.read().strip()
+    if code != "0":
+        raise Reject("SOLVER_FAILED", "console_solver exit code %s" % code)
     out_path = os.path.join(batch_dir, *mspot["expected_output_file"].split("/"))
     if not os.path.isfile(out_path):
         raise Reject("MISSING_OUTPUT", "%s not found" % mspot["expected_output_file"])
