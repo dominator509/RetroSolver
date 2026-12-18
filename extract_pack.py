@@ -30,9 +30,13 @@ def run(batch_dir, out_path, rej_path, pack_id=None, now=None, allow_synthetic=F
     if not os.path.isfile(man_path):
         print("[error] no manifest.json in %s" % batch_dir, file=sys.stderr)
         return 1
-    with open(man_path, "r", encoding="utf-8") as f:
-        manifest = json.load(f)
-    if manifest.get("schema") != BATCH_MANIFEST_SCHEMA:
+    try:
+        with open(man_path, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+    except (ValueError, UnicodeDecodeError) as e:
+        print("[error] manifest.json unparsable: %s" % e, file=sys.stderr)
+        return 1
+    if not isinstance(manifest, dict) or manifest.get("schema") != BATCH_MANIFEST_SCHEMA:
         print("[error] manifest schema is not %s" % BATCH_MANIFEST_SCHEMA, file=sys.stderr)
         return 1
     for p in (out_path, rej_path):
