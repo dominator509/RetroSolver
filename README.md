@@ -15,6 +15,28 @@ These are Python 3 scripts that use only the standard library. They take Instinc
 
 **Provenance rule:** these scripts move and validate solver output. They never create strategy content. Every frequency and EV in a pack is copied from a TexasSolver output file. A spot with anything missing is rejected and logged, never filled in. The only numbers in this folder that look like strategy are the unit-test fixtures in `tests/synthetic.py`. They are labeled SYNTHETIC and carry a marker that makes the pipeline refuse to ship them.
 
+## v2 spot packs
+
+`retrosolver.spot_pack.v2` adds preflop spots (6-max seats, 169-class hand keying) and a tagged convergence block to the v1 format; v1 stays as it was. `docs/SPOT_PACK_V2.md` is the consumer guide to the v2 format, and `samples/v2/` holds two real solver-derived sample packs (a TexasSolver turn spot and a donksolver preflop spot).
+
+### TexasSolver batches: preflight, then extraction
+
+The preflight scripts are read-only checks for finished TexasSolver batch folders (`batch_generate.py` output solved by `run_all.*`). They do not apply to donksolver, which is extracted directly from its dump and run directory.
+
+Preflight, before a pack is built:
+
+1. `verify_tier.py BATCH_DIR` re-checks the batch from its own files: manifest structure (non-empty, no duplicate spot_id, required string fields), numeric pot / effective_stack / accuracy_target, the `input.txt` hash, `solver_exit_code.txt` present and reading 0, parseable output JSON, a convergence figure from `tmp_log.txt` or `solve_stdout.log` (sources must agree when both are present; at or under the spot's `accuracy_target` and the 0.5%-of-pot tier cap), and no spot folders outside the manifest.
+2. `evsweep.py BATCH_DIR` sweeps every exported EV against `|EV| <= pot + effective_stack` and requires the EV combos to equal the strategy combos.
+
+Extraction:
+
+3. `extract_pack_v2.py texassolver BATCH_DIR --out PACK.json [--frequencies-only]` builds the v2 pack from a TexasSolver batch; `extract_pack_v2.py donksolver DUMP.json RUN_DIR --spot-id ID --out PACK.json` builds one from a donksolver dump. Per spot, the TexasSolver extractor itself checks: the manifest entry and `input.txt` hash, `solver_exit_code.txt` present and reading 0, the output JSON, convergence (`tmp_log.txt` against `solve_stdout.log`, at or under the spot's `accuracy_target`, with an iteration count present), the decision-node tree (actions, player, strategy block, combos that do not overlap the board, frequencies within [0,1] and summing to 1, EV blocks in full mode or evs absent in frequencies-only mode), root actor OOP, and the run date. A spot that fails any of these is rejected with a code; nothing is filled in.
+
+### After a pack is written
+
+4. `verify_pack.py PACK.json` checks structure and `pack_hash` for a v1 or v2 pack.
+5. `retrosolver_pipeline.validator_v2` is the independent acceptance bar for v2 packs: it recomputes the pack's own claims and bands convergence (worst-seat SE: accept at or under 0.25% of pot, warn up to 0.5%, reject above; exploitability: accept at the stated target, warn up to 10% over, reject beyond), and it compares two runs of the same spots with `cross_check_v2`. Run it as `python3 -m retrosolver_pipeline.validator_v2 PACK.json` (add a second pack to cross-check).
+
 ## Files
 
 | File | Purpose |
@@ -22,6 +44,14 @@ These are Python 3 scripts that use only the standard library. They take Instinc
 | `batch_generate.py` | Turns a spot list (JSON or CSV) into a batch folder: `manifest.json`, `run_all.bat`, `run_all.sh` and `spots/<id>/input.txt`. It has a `--dry-run` mode and never overwrites anything. |
 | `extract_pack.py` | Turns a solved batch folder into `PACK.json` plus `PACK.json.rejections.jsonl`. |
 | `verify_pack.py` | Checks a pack's schema, required fields and `pack_hash`. Exits 1 on failure. An independent validator is the independent validator. |
+| `extract_pack_v2.py` | v2 extractor: `texassolver` (runs the same per-spot gates as v1) or `donksolver` (re-hashes the run dir and reads convergence from its log). Never overwrites. |
+| `evsweep.py` | Read-only EV-bounds sweep over a TexasSolver batch. |
+| `verify_tier.py` | Read-only pre-extraction tier check over a TexasSolver batch. |
+| `retrosolver_pipeline/pack_v2.py` | v2 pack checks, builder and pack hash. |
+| `retrosolver_pipeline/validator_v2.py` | Independent acceptance validator for v2 packs and the dual-run cross-check. |
+| `docs/SPOT_PACK_V2.md` | Consumer guide to the v2 pack format. |
+| `samples/v2/` | Two real solver-derived v2 sample packs. |
+| `schemas/spot_pack.v2.schema.json` | JSON Schema documentation for the v2 format. |
 | `retrosolver_pipeline/spotlist.py` | Spot-list validation and normalization, CSV parsing, and rendering of TexasSolver command files. |
 | `retrosolver_pipeline/extract.py` | Parses solver output and runs the reject rules. |
 | `retrosolver_pipeline/pack.py` | Spot-pack checks and the pack hash. |
@@ -30,7 +60,7 @@ These are Python 3 scripts that use only the standard library. They take Instinc
 | `samples/sample_spots_3.json` | Three sample spots (flop, turn, river). These are inputs only, and the ranges are placeholders. |
 | `logs/dryrun_sample_3.log` | Dry-run log of the generator on the 3-spot sample. |
 | `logs/box_e2e_real_solver_3.log` | Real end-to-end run on a build host with the official v0.2.0 Linux `console_solver`. All 3 spots converged and all 3 were rejected with `MISSING_EVS`. No strategy values are in the log. |
-| `tests/` | `test_pipeline.py` (23 tests) and `synthetic.py` (synthetic fixtures). |
+| `tests/` | `test_pipeline.py`, `test_v2.py`, `test_validator_v2.py`, `test_sweeps.py` and `synthetic.py` (synthetic fixtures). |
 
 ## How to run
 
@@ -53,6 +83,13 @@ batch-001\run_all.bat <console_solver.exe> <resources_dir>
 # 4) extract and verify
 python3 extract_pack.py batch-001 --out pack-001.json --pack-id pack-001
 python3 verify_pack.py pack-001.json
+
+# 5) v2, TexasSolver batch: preflight, extract, pack check, independent validator
+python3 verify_tier.py batch-001
+python3 evsweep.py batch-001
+python3 extract_pack_v2.py texassolver batch-001 --out pack-v2.json --frequencies-only
+python3 verify_pack.py pack-v2.json
+python3 -m retrosolver_pipeline.validator_v2 pack-v2.json
 ```
 
 `extract_pack.py` exit codes:
