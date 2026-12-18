@@ -213,8 +213,9 @@ def validate_pack(pack, check_hash=True, allow_synthetic=False):
     if not isinstance(pack["created_at"], str) or not pack["created_at"]:
         raise PackError("created_at must be a non-empty string")
     gen = pack["generator"]
-    if not (isinstance(gen, dict) and isinstance(gen.get("name"), str) and gen["name"]
-            and isinstance(gen.get("version"), str) and gen["version"]):
+    if not (isinstance(gen, dict)
+            and isinstance(gen.get("name"), str) and gen["name"].strip()
+            and isinstance(gen.get("version"), str) and gen["version"].strip()):
         raise PackError("generator must have non-empty name and version strings")
     slv = pack["solver"]
     if not (isinstance(slv, dict)
