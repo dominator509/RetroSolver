@@ -58,6 +58,8 @@ def load_manifest(batch_dir):
     spots = manifest["spots"]
     if not spots:
         return None, "manifest spots list is empty; an empty batch is a failure, not a pass"
+    if "list_id" in manifest and not (isinstance(manifest["list_id"], str) and manifest["list_id"].strip()):
+        return None, "manifest list_id must be a non-empty string"
     seen = set()
     for m in spots:
         if not isinstance(m, dict) or not isinstance(m.get("spot"), dict) \
