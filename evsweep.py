@@ -40,6 +40,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from retrosolver_pipeline import BATCH_MANIFEST_SCHEMA  # noqa: E402
 from retrosolver_pipeline.extract import SYNTHETIC_MARKER  # noqa: E402
 
 
@@ -53,7 +54,9 @@ def load_manifest(batch_dir):
             manifest = json.load(f)
     except (ValueError, UnicodeDecodeError) as e:
         return None, "manifest.json unparsable: %s" % e
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("spots"), list):
+    if not isinstance(manifest, dict) or manifest.get("schema") != BATCH_MANIFEST_SCHEMA:
+        return None, "manifest schema is not %s" % BATCH_MANIFEST_SCHEMA
+    if not isinstance(manifest.get("spots"), list):
         return None, "manifest.json has no spots list"
     spots = manifest["spots"]
     if not spots:
