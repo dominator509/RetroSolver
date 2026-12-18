@@ -9,11 +9,12 @@ Exit: 0 all requested spots accepted; 2 pack written with some rejects; 1 nothin
 import argparse, datetime, json, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from retrosolver_pipeline import PIPELINE_VERSION  # noqa: E402
+from retrosolver_pipeline import BATCH_MANIFEST_SCHEMA, PIPELINE_VERSION  # noqa: E402
 from retrosolver_pipeline.canonical import file_sha256  # noqa: E402
 from retrosolver_pipeline.extract import Reject  # noqa: E402
 from retrosolver_pipeline.extract_v2 import from_donksolver, from_texassolver  # noqa: E402
 from retrosolver_pipeline.pack_v2 import PackError, build_pack  # noqa: E402
+from verify_tier import load_manifest  # noqa: E402
 
 GEN = {"name": "retrosolver extract_pack_v2.py", "version": PIPELINE_VERSION}
 
@@ -41,22 +42,35 @@ def main(argv=None):
     try:
         if a.cmd == "texassolver":
             man_path = os.path.join(a.batch_dir, "manifest.json")
-            with open(man_path, "r", encoding="utf-8") as f:
-                man = json.load(f)
-            want = a.spot or [m["spot"]["spot_id"] for m in man["spots"]]
-            by_id = {m["spot"]["spot_id"]: m for m in man["spots"]}
+            if not os.path.isfile(man_path):
+                print("[error] no manifest.json in %s" % a.batch_dir, file=sys.stderr); return 1
+            try:
+                with open(man_path, "r", encoding="utf-8") as f:
+                    man = json.load(f)
+            except (ValueError, UnicodeDecodeError) as e:
+                print("[error] manifest.json unparsable: %s" % e, file=sys.stderr); return 1
+            if not isinstance(man, dict) or man.get("schema") != BATCH_MANIFEST_SCHEMA:
+                print("[error] manifest schema is not %s" % BATCH_MANIFEST_SCHEMA, file=sys.stderr); return 1
+            mspots, err = load_manifest(a.batch_dir)
+            if err:
+                print("[error] %s" % err, file=sys.stderr); return 1
+            solver = man.get("solver")
+            if not isinstance(solver, dict):
+                print("[error] manifest has no solver object", file=sys.stderr); return 1
+            want = a.spot or [m["spot"]["spot_id"] for m in mspots]
+            by_id = {m["spot"]["spot_id"]: m for m in mspots}
             spots, rej = [], []
             for sid in want:
                 if sid not in by_id:
                     rej.append((sid, "NOT_IN_MANIFEST")); continue
                 try:
-                    spots.append(from_texassolver(a.batch_dir, by_id[sid], man["solver"], a.frequencies_only, a.allow_synthetic))
+                    spots.append(from_texassolver(a.batch_dir, by_id[sid], solver, a.frequencies_only, a.allow_synthetic))
                     print("[accept] %s" % sid)
                 except Reject as r:
                     rej.append((sid, r.code)); print("[reject] %s %s: %s" % (sid, r.code, r.detail))
             if not spots:
                 print("[error] no valid spots; no pack written", file=sys.stderr); return 1
-            pack = build_pack(a.pack_id or "v2-" + man.get("list_id", "batch"), now, GEN, man["solver"], spots,
+            pack = build_pack(a.pack_id or "v2-" + man.get("list_id", "batch"), now, GEN, solver, spots,
                               file_sha256(man_path), "frequencies_only" if a.frequencies_only else "full")
             _write(a.out, pack)
             return 2 if rej else 0
