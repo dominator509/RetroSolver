@@ -59,6 +59,9 @@ def run(batch_dir, out_path, rej_path, pack_id=None, now=None, allow_synthetic=F
                 or not isinstance(ms["spot"].get("spot_id"), str):
             print("[error] manifest spot entry lacks a spot_id", file=sys.stderr)
             return 1
+        if not ms["spot"]["spot_id"].strip():
+            print("[error] manifest spot entry has an empty spot_id", file=sys.stderr)
+            return 1
         for k in ("input_file", "input_sha256", "expected_output_file"):
             if not isinstance(ms.get(k), str):
                 print("[error] spot %s: manifest lacks %s" % (ms["spot"]["spot_id"], k), file=sys.stderr)
