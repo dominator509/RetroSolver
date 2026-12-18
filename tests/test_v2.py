@@ -1,6 +1,7 @@
 """spot_pack.v2 tests. All numbers are SYNTHETIC placeholders, never solver output;
 every pack built here carries synthetic_test_data and production verification refuses it."""
 import copy
+import hashlib
 import json
 import os
 import sys
@@ -126,6 +127,30 @@ class V2TexasSolverExtractTests(unittest.TestCase):
         self.assertEqual(rc, 1, log)
         self.assertIn("no manifest.json", log)
         self.assertFalse(os.path.exists(self.out))
+
+    def test_manifest_bytes_and_list_id(self):
+        synthetic.write_spot_outputs(self.batch, "synthetic-river-1", synthetic.synthetic_output(evs=False))
+        man_path = os.path.join(self.batch, "manifest.json")
+        with open(man_path) as f:
+            man = json.load(f)
+        man["list_id"] = 123
+        with open(man_path, "w") as f:
+            json.dump(man, f)
+        rc, log = quiet(extract_pack_v2.main, ["texassolver", self.batch, "--out", self.out, "--frequencies-only", "--allow-synthetic"])
+        self.assertEqual(rc, 1, log)
+        self.assertIn("list_id", log)
+        self.assertFalse(os.path.exists(self.out))
+        man["list_id"] = "synthetic-list-1"
+        with open(man_path, "w") as f:
+            json.dump(man, f)
+        with open(man_path, "rb") as f:
+            raw = f.read()
+        rc, log = quiet(extract_pack_v2.main, ["texassolver", self.batch, "--out", self.out, "--frequencies-only", "--allow-synthetic"])
+        self.assertEqual(rc, 0, log)
+        with open(self.out) as f:
+            p = json.load(f)
+        self.assertEqual(p["pack_id"], "v2-synthetic-list-1")
+        self.assertEqual(p["source_sha256"], hashlib.sha256(raw).hexdigest())
 
 class V2HardeningTests(unittest.TestCase):
     """The v2 checks fail closed on malformed input and on non-true synthetic markers."""
