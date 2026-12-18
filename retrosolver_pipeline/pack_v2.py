@@ -133,7 +133,10 @@ def validate_spot(s, ev_mode):
             raise PackError("%s: postflop ranges ip/oop required" % where)
     if not isinstance(s["stacks"], dict) or not _num(s["pot"]) or s["pot"] <= 0 or not _num(s["stacks"].get("effective_stack")):
         raise PackError("%s: pot/stacks must be numbers" % where)
-    if not (isinstance(s["solver"], dict) and s["solver"].get("name") and s["solver"].get("version")):
+    slv = s["solver"]
+    if not (isinstance(slv, dict)
+            and isinstance(slv.get("name"), str) and slv["name"].strip()
+            and isinstance(slv.get("version"), str) and slv["version"].strip()):
         raise PackError("%s: solver name + version required" % where)
     if not isinstance(s["provenance"], dict):
         raise PackError("%s: provenance must be an object" % where)
@@ -210,6 +213,11 @@ def validate_pack(pack, check_hash=True, allow_synthetic=False):
     if not (isinstance(gen, dict) and isinstance(gen.get("name"), str) and gen["name"]
             and isinstance(gen.get("version"), str) and gen["version"]):
         raise PackError("generator must have non-empty name and version strings")
+    slv = pack["solver"]
+    if not (isinstance(slv, dict)
+            and isinstance(slv.get("name"), str) and slv["name"].strip()
+            and isinstance(slv.get("version"), str) and slv["version"].strip()):
+        raise PackError("solver name + version required")
     if pack["ev_mode"] not in EV_MODES:
         raise PackError("ev_mode must be one of %s" % (EV_MODES,))
     if not isinstance(pack["source_sha256"], str) or not HEX64.match(pack["source_sha256"]):
