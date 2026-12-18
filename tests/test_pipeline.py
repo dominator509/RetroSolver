@@ -319,6 +319,33 @@ class ExtractorTests(unittest.TestCase):
         self.assertIn("manifest.json unparsable", log)
         self.assertFalse(os.path.exists(self.out))
 
+    def test_manifest_missing_fields(self):
+        synthetic.write_spot_outputs(self.batch, self.sid, synthetic.synthetic_output())
+        man_path = os.path.join(self.batch, "manifest.json")
+        with open(man_path) as f:
+            man = json.load(f)
+        no_solver = copy.deepcopy(man); no_solver.pop("solver")
+        with open(man_path, "w") as f:
+            json.dump(no_solver, f)
+        rc, log = self.extract()
+        self.assertEqual(rc, 1, log)
+        self.assertIn("no solver object", log)
+        self.assertFalse(os.path.exists(self.out))
+        no_spots = copy.deepcopy(man); no_spots["spots"] = []
+        with open(man_path, "w") as f:
+            json.dump(no_spots, f)
+        rc, log = self.extract()
+        self.assertEqual(rc, 1, log)
+        self.assertIn("spots list", log)
+        self.assertFalse(os.path.exists(self.out))
+        bad_spot = copy.deepcopy(man); bad_spot["spots"][0]["spot"] = "junk"
+        with open(man_path, "w") as f:
+            json.dump(bad_spot, f)
+        rc, log = self.extract()
+        self.assertEqual(rc, 1, log)
+        self.assertIn("lacks a spot_id", log)
+        self.assertFalse(os.path.exists(self.out))
+
 
 if __name__ == "__main__":
     unittest.main()
