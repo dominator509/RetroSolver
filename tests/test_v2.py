@@ -132,6 +132,59 @@ class V2SolverMetadataTests(unittest.TestCase):
         self.assertIn("solver differs from pack solver", str(cm.exception))
 
 
+class V2IdValidationTests(unittest.TestCase):
+    """pack_id and spot_id must be nonblank strings; duplicate and valid-ID behavior unchanged."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_pack_id_must_be_nonblank_string(self):
+        for bad, msg in (("   ", "pack_id must be a non-empty string"),
+                         ("", "pack_id must be a non-empty string"),
+                         (123, "pack_id must be a non-empty string"),
+                         (["x"], "pack_id must be a non-empty string"),
+                         (None, "pack_id must be a non-empty string")):
+            q = copy.deepcopy(self.p)
+            q["pack_id"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn(msg, str(cm.exception), repr(bad))
+
+    def test_spot_id_must_be_nonblank_string_before_duplicates(self):
+        for bad in ("   ", "", 123, None, ["x"]):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["spot_id"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("spot_id must be a non-empty string", str(cm.exception), repr(bad))
+
+    def test_valid_ids_preserved_exactly(self):
+        q = copy.deepcopy(self.p)
+        q["pack_id"] = " pack-1 "
+        q["spots"][0]["spot_id"] = " spot 1 "
+        self.rehash(q)
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+        self.assertEqual(q["pack_id"], " pack-1 ")
+        self.assertEqual(q["spots"][0]["spot_id"], " spot 1 ")
+
+    def test_exact_duplicate_spot_ids_still_rejected(self):
+        q = copy.deepcopy(self.p)
+        dup = copy.deepcopy(q["spots"][0])
+        q["spots"].append(dup)
+        q["spot_count"] = 2
+        self.rehash(q)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(q, allow_synthetic=True)
+        self.assertIn("duplicate spot_id in pack", str(cm.exception))
+
+
 class V2TexasSolverExtractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
