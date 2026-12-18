@@ -88,6 +88,7 @@ These were checked against the v0.2.0 source and the official v0.2.0 release bin
 ## Reject codes
 
 - `MISSING_INPUT`, `INPUT_TAMPERED`: the input file is missing or doesn't match its manifest hash.
+- `MISSING_EXIT_CODE`: `solver_exit_code.txt` is missing (the solve never ran or was interrupted).
 - `SOLVER_FAILED`: the solver exited with a nonzero code.
 - `MISSING_OUTPUT`, `BAD_OUTPUT_JSON`: the output file is missing or isn't valid JSON.
 - `MISSING_CONVERGENCE`, `BAD_CONVERGENCE_LOG`, `CONVERGENCE_MISMATCH`, `NOT_CONVERGED`: no usable convergence figure, the two sources disagree, or the target wasn't met.

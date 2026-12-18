@@ -216,6 +216,10 @@ class ExtractorTests(unittest.TestCase):
         synthetic.write_spot_outputs(self.batch, self.sid, synthetic.synthetic_output(), exit_code="3")
         self.assertRejected("SOLVER_FAILED")
 
+    def test_missing_exit_code(self):
+        synthetic.write_spot_outputs(self.batch, self.sid, synthetic.synthetic_output(), exit_code=None)
+        self.assertRejected("MISSING_EXIT_CODE")
+
     def test_bad_frequency_sum(self):
         tree = synthetic.synthetic_output()
         tree["strategy"]["strategy"]["JdJc"] = [0.25, 0.25]
