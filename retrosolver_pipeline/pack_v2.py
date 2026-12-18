@@ -94,6 +94,8 @@ def _check_convergence(s, where):
 
 
 def validate_spot(s, ev_mode):
+    if not isinstance(s, dict):
+        raise PackError("spot entry must be an object, got %s" % type(s).__name__)
     where = "spot %r" % s.get("spot_id")
     for k in ("spot_id", "street", "board", "table", "positions", "hand_keying", "pot", "stacks", "solver",
               "solver_settings", "run_date", "run_date_source", "convergence", "decision_nodes", "provenance",
@@ -103,16 +105,20 @@ def validate_spot(s, ev_mode):
     st = s["street"]
     if st not in STREETS:
         raise PackError("%s: street must be one of %s" % (where, STREETS))
-    if not isinstance(s["board"], list) or len(s["board"]) != BOARD_LEN[st] or not all(CARD.match(c or "") for c in s["board"]):
+    if not isinstance(s["board"], list) or len(s["board"]) != BOARD_LEN[st] or not all(isinstance(c, str) and CARD.match(c) for c in s["board"]):
         raise PackError("%s: board must have %d cards for %s" % (where, BOARD_LEN[st], st))
     if len(set(s["board"])) != len(s["board"]):
         raise PackError("%s: duplicate board card" % where)
     if s["verification"] not in VERIFICATION:
         raise PackError("%s: verification must be one of %s" % (where, VERIFICATION))
+    if "synthetic_test_data" in s and s["synthetic_test_data"] is not True:
+        raise PackError("%s: synthetic_test_data may only appear as true" % where)
     tbl = s["table"]
     if not isinstance(tbl, dict) or tbl.get("format") not in ("6max", "heads_up"):
         raise PackError("%s: table.format must be 6max or heads_up" % where)
     pos = s["positions"]
+    if not isinstance(pos, dict):
+        raise PackError("%s: positions must be an object" % where)
     if st == "preflop":
         if tbl["format"] != "6max" or tuple(pos.get("seats", ())) != SEATS_6MAX or pos.get("first_to_act") not in SEATS_6MAX:
             raise PackError("%s: preflop 6-max needs positions.seats = %s and first_to_act" % (where, SEATS_6MAX))
@@ -125,14 +131,16 @@ def validate_spot(s, ev_mode):
             raise PackError("%s: postflop frequencies are combo-keyed" % where)
         if not isinstance(s.get("ranges"), dict) or not s["ranges"].get("ip") or not s["ranges"].get("oop"):
             raise PackError("%s: postflop ranges ip/oop required" % where)
-    if not _num(s["pot"]) or s["pot"] <= 0 or not _num(s["stacks"].get("effective_stack")):
+    if not isinstance(s["stacks"], dict) or not _num(s["pot"]) or s["pot"] <= 0 or not _num(s["stacks"].get("effective_stack")):
         raise PackError("%s: pot/stacks must be numbers" % where)
     if not (isinstance(s["solver"], dict) and s["solver"].get("name") and s["solver"].get("version")):
         raise PackError("%s: solver name + version required" % where)
+    if not isinstance(s["provenance"], dict):
+        raise PackError("%s: provenance must be an object" % where)
     for k in ("output_sha256", "output_file"):
         if not s["provenance"].get(k):
             raise PackError("%s: provenance.%s required" % (where, k))
-    if not HEX64.match(s["provenance"]["output_sha256"]):
+    if not isinstance(s["provenance"]["output_sha256"], str) or not HEX64.match(s["provenance"]["output_sha256"]):
         raise PackError("%s: provenance.output_sha256 must be sha256 hex" % where)
     _check_convergence(s, where)
     if st == "preflop" and s["convergence"]["method"] != "root_ev_standard_error":
@@ -142,6 +150,8 @@ def validate_spot(s, ev_mode):
         raise PackError("%s: no decision nodes" % where)
     board = set(s["board"])
     for n in nodes:
+        if not isinstance(n, dict):
+            raise PackError("%s: decision node entry must be an object" % where)
         nw = "%s node %s" % (where, "/".join(n.get("path", [])) or "<root>")
         for k in ("path", "actor", "actions", "frequencies", "evs"):
             if k not in n:
@@ -181,19 +191,39 @@ def validate_spot(s, ev_mode):
 def validate_pack(pack, check_hash=True, allow_synthetic=False):
     if pack.get("schema") != SCHEMA_V2:
         raise PackError("schema must be %r" % SCHEMA_V2)
-    synthetic = pack.get("contains_synthetic_test_data") is True or any(
-        s.get("synthetic_test_data") for s in pack.get("spots", []))
+    if "contains_synthetic_test_data" in pack and pack["contains_synthetic_test_data"] is not True:
+        raise PackError("contains_synthetic_test_data may only appear as true")
+    spots = pack.get("spots")
+    synthetic = pack.get("contains_synthetic_test_data") is True or (
+        isinstance(spots, list)
+        and any(isinstance(s, dict) and s.get("synthetic_test_data") is True for s in spots))
     if synthetic and not allow_synthetic:
         raise PackError("pack contains SYNTHETIC test data and must never ship")
     for k in ("pack_id", "created_at", "generator", "solver", "ev_mode", "source_sha256", "spot_count", "spots", "hash"):
         if k not in pack:
             raise PackError("pack missing %r" % k)
+    if not isinstance(pack["pack_id"], str) or not pack["pack_id"]:
+        raise PackError("pack_id must be a non-empty string")
+    if not isinstance(pack["created_at"], str) or not pack["created_at"]:
+        raise PackError("created_at must be a non-empty string")
+    gen = pack["generator"]
+    if not (isinstance(gen, dict) and isinstance(gen.get("name"), str) and gen["name"]
+            and isinstance(gen.get("version"), str) and gen["version"]):
+        raise PackError("generator must have non-empty name and version strings")
     if pack["ev_mode"] not in EV_MODES:
         raise PackError("ev_mode must be one of %s" % (EV_MODES,))
-    if not HEX64.match(pack["source_sha256"] or ""):
+    if not isinstance(pack["source_sha256"], str) or not HEX64.match(pack["source_sha256"]):
         raise PackError("source_sha256 must be sha256 hex")
-    if not pack["spots"] or pack["spot_count"] != len(pack["spots"]):
+    if not isinstance(pack["spots"], list) or not pack["spots"]:
+        raise PackError("spots must be a non-empty list")
+    if isinstance(pack["spot_count"], bool) or not isinstance(pack["spot_count"], int) \
+            or pack["spot_count"] != len(pack["spots"]):
         raise PackError("spot_count does not match spots")
+    for s in pack["spots"]:
+        if not isinstance(s, dict):
+            raise PackError("spot entry must be an object, got %s" % type(s).__name__)
+    if not isinstance(pack["hash"], dict):
+        raise PackError("hash must be an object")
     ids = [s.get("spot_id") for s in pack["spots"]]
     if len(set(ids)) != len(ids):
         raise PackError("duplicate spot_id in pack")

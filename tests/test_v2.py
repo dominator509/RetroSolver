@@ -105,5 +105,86 @@ class V2TexasSolverExtractTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.out))
 
 
+
+class V2HardeningTests(unittest.TestCase):
+    """The v2 checks fail closed on malformed input and on non-true synthetic markers."""
+
+    def setUp(self):
+        with open(os.path.join(HERE, "..", "samples", "v2",
+                               "v2-sample-texassolver-turn.pack.json")) as f:
+            self.sample = json.load(f)
+
+    def rehash(self, pack):
+        pack["pack_hash"] = compute_pack_hash({k: v for k, v in pack.items() if k != "pack_hash"})
+        return pack
+
+    def test_false_synthetic_markers_rejected(self):
+        p = self.rehash(copy.deepcopy(self.sample))
+        p["contains_synthetic_test_data"] = False
+        self.rehash(p)
+        with self.assertRaises(PackError):
+            validate_pack(p)
+        q = copy.deepcopy(self.sample)
+        q["spots"][0]["synthetic_test_data"] = False
+        self.rehash(q)
+        with self.assertRaises(PackError):
+            validate_pack(q)
+
+    def test_non_object_spot_rejected(self):
+        p = copy.deepcopy(self.sample)
+        p["spots"] = [1]
+        p["spot_count"] = 1
+        self.rehash(p)
+        with self.assertRaises(PackError):
+            validate_pack(p)
+
+    def test_malformed_pack_fields_rejected(self):
+        for mutate in (
+            lambda p: p.__setitem__("pack_id", ["not", "a", "string"]),
+            lambda p: p.__setitem__("created_at", ""),
+            lambda p: p.__setitem__("generator", "junk"),
+            lambda p: p.__setitem__("hash", "junk"),
+            lambda p: p.__setitem__("spots", "junk"),
+            lambda p: p.__setitem__("spot_count", True),
+            lambda p: p["spots"][0].__setitem__("positions", "junk"),
+            lambda p: p["spots"][0].__setitem__("stacks", "junk"),
+            lambda p: p["spots"][0].__setitem__("provenance", "junk"),
+            lambda p: p["spots"][0]["decision_nodes"].__setitem__(0, "junk"),
+        ):
+            p = copy.deepcopy(self.sample)
+            mutate(p)
+            self.rehash(p)
+            with self.assertRaises(PackError):
+                validate_pack(p)
+
+    def test_verify_pack_cli_rejects_bad_input(self):
+        import verify_pack
+        from test_pipeline import quiet
+        with tempfile.TemporaryDirectory() as d:
+            bad_json = os.path.join(d, "bad.json")
+            with open(bad_json, "w") as f:
+                f.write("{not json")
+            rc, log = quiet(verify_pack.main, [bad_json])
+            self.assertEqual(rc, 1, log)
+            self.assertIn("[invalid]", log)
+            not_obj = os.path.join(d, "list.json")
+            with open(not_obj, "w") as f:
+                f.write("[]")
+            rc, log = quiet(verify_pack.main, [not_obj])
+            self.assertEqual(rc, 1, log)
+            self.assertIn("[invalid]", log)
+            rc, log = quiet(verify_pack.main, [os.path.join(d, "missing.json")])
+            self.assertEqual(rc, 1, log)
+            self.assertIn("[invalid]", log)
+
+    def test_verify_pack_cli_accepts_committed_samples(self):
+        import verify_pack
+        from test_pipeline import quiet
+        for name in ("v2-sample-texassolver-turn.pack.json", "v2-sample-donksolver-preflop.pack.json"):
+            path = os.path.join(HERE, "..", "samples", "v2", name)
+            rc, log = quiet(verify_pack.main, [path])
+            self.assertEqual(rc, 0, log)
+
+
 if __name__ == "__main__":
     unittest.main()
