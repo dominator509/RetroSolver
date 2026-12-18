@@ -72,6 +72,66 @@ class V2PackTests(unittest.TestCase):
         self.bad(lambda s: None, ev_mode="full")                                   # full mode needs EVs
 
 
+class V2SolverMetadataTests(unittest.TestCase):
+    """Pack-level and spot-level solver metadata must be nonblank strings; matching malformed values still fail."""
+
+    def valid_pack(self):
+        p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(p, allow_synthetic=True))
+        return p
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_matching_malformed_metadata_rejected_with_fresh_hash(self):
+        p = self.valid_pack()
+        bad_solvers = [
+            {"name": "", "version": "0"},
+            {"name": "synthetic", "version": "   "},
+            {"name": "   ", "version": "   "},
+            {"name": 123, "version": "0"},
+            {"name": "synthetic", "version": ["0"]},
+            {"name": "synthetic"},
+            {"version": "0"},
+            {},
+        ]
+        for bad in bad_solvers:
+            q = copy.deepcopy(p)
+            q["solver"] = copy.deepcopy(bad)
+            q["spots"][0]["solver"] = copy.deepcopy(bad)  # identical at both levels
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("solver name + version required", str(cm.exception), repr(bad))
+
+    def test_pack_level_malformed_metadata_rejected_even_if_spot_valid(self):
+        p = self.valid_pack()
+        for bad in ({"name": "   ", "version": "0"}, {"name": 123, "version": "0"}, {"name": "synthetic"}):
+            q = copy.deepcopy(p)
+            q["solver"] = copy.deepcopy(bad)
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("solver name + version required", str(cm.exception), repr(bad))
+
+    def test_valid_matching_metadata_passes_and_different_metadata_rejects(self):
+        p = self.valid_pack()
+        q = copy.deepcopy(p)
+        good = {"name": "synthetic", "version": "0.1"}
+        q["solver"] = copy.deepcopy(good)
+        q["spots"][0]["solver"] = copy.deepcopy(good)
+        self.rehash(q)
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+        # valid but different metadata at the two levels still rejects
+        d = copy.deepcopy(q)
+        d["spots"][0]["solver"]["version"] = "0.2"
+        self.rehash(d)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(d, allow_synthetic=True)
+        self.assertIn("solver differs from pack solver", str(cm.exception))
+
+
 class V2TexasSolverExtractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
