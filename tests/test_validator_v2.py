@@ -252,6 +252,15 @@ class ExploitabilityTests(unittest.TestCase):
         self.assertTrue(any("met_target" in f for f in r.failures))
 
 
+    def test_malformed_node_path_does_not_crash(self):
+        keys = combo_keys(4, ["Qs", "Jh", "2h"])
+        nodes = [node([], "oop", ["CHECK", "BET 4"], {k: [0.5, 0.5] for k in keys})]
+        p = mk(flop_spot("synthetic-flop-badpath", nodes))
+        p["spots"][0]["decision_nodes"][0]["path"] = 5
+        r = validate_v2_pack(p, allow_synthetic=True)
+        self.assertEqual(r.verdict, "reject")
+
+
 class HashTests(unittest.TestCase):
     def test_pack_hash_mismatch_rejects(self):
         p = mk(se_spot(0.3))
@@ -364,6 +373,30 @@ class CrossCheckTests(unittest.TestCase):
         self.assertTrue(q)
         self.assertTrue(any("reach-weighted mean" in f for f in findings))
 
+    def test_malformed_frequency_entry_quarantines(self):
+        keys = combo_keys(8, ["Qs", "Jh", "2h"])
+        root = {k: [0.7, 0.3] for k in keys}
+        nodes = [node([], "oop", ["CHECK", "BET 4"], root)]
+        pack_a = mk(flop_spot("synthetic-flop-badfreq", nodes))
+        pack_b = mk(flop_spot("synthetic-flop-badfreq", nodes))
+        pack_b["spots"][0]["decision_nodes"][0]["frequencies"][keys[0]] = 0.5
+        q, findings = cross_check_v2(pack_a, pack_b)
+        self.assertTrue(q)
+        self.assertTrue(any("malformed frequencies" in f for f in findings))
+
+    def test_malformed_ancestor_frequencies_do_not_crash(self):
+        keys = combo_keys(8, ["Qs", "Jh", "2h"])
+        root = {k: [0.7, 0.3] for k in keys}
+        deep = {k: [0.5, 0.5] for k in keys}
+        nodes = [node([], "oop", ["CHECK", "BET 4"], root),
+                 node(["CHECK"], "ip", ["CHECK", "BET 4"], deep)]
+        pack_a = mk(flop_spot("synthetic-flop-ancbad", nodes))
+        pack_b = mk(flop_spot("synthetic-flop-ancbad", nodes))
+        pack_b["spots"][0]["decision_nodes"][0]["frequencies"] = 0.5
+        q, findings = cross_check_v2(pack_a, pack_b)
+        self.assertTrue(q)
+        self.assertTrue(any("malformed frequencies" in f for f in findings))
+
     def test_root_ev_beyond_combined_se_quarantines(self):
         # BB root EV 10.0 vs 12.0 chips; each run's BB SE is 0.12 chips,
         # so 2x combined SE is 0.34 chips and the 2.0-chip gap quarantines.
@@ -407,6 +440,27 @@ class CliTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             rc, _log = quiet(main, [os.path.join(d, "missing.json")])
             self.assertEqual(rc, 3)
+
+    def test_cli_rejects_unreadable_input(self):
+        with tempfile.TemporaryDirectory() as d:
+            binary = os.path.join(d, "binary.json")
+            with open(binary, "wb") as f:
+                f.write(b"\xff\xfe\x00\x00")
+            rc, log = quiet(main, [binary])
+            self.assertEqual(rc, 3, log)
+            self.assertIn("not valid UTF-8", log)
+            bad = os.path.join(d, "bad.json")
+            with open(bad, "w") as f:
+                f.write("{not json")
+            rc, log = quiet(main, [bad])
+            self.assertEqual(rc, 3, log)
+            self.assertIn("not valid JSON", log)
+            arr = os.path.join(d, "arr.json")
+            with open(arr, "w") as f:
+                f.write("[1, 2]")
+            rc, log = quiet(main, [arr])
+            self.assertEqual(rc, 3, log)
+            self.assertIn("not a JSON object", log)
 
 
 if __name__ == "__main__":
