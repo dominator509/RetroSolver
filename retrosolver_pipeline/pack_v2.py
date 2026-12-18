@@ -167,9 +167,12 @@ def validate_spot(s, ev_mode):
                 raise PackError("%s: missing %r" % (nw, k))
         if n["actor"] not in ACTORS:
             raise PackError("%s: actor must be one of %s" % (nw, ACTORS))
-        na = len(n["actions"])
-        if na < 1 or not all(isinstance(a, str) and a for a in n["actions"]):
-            raise PackError("%s: actions" % nw)
+        acts = n["actions"]
+        na = len(acts)
+        if na < 1 or not all(isinstance(a, str) and a.strip() for a in acts):
+            raise PackError("%s: actions must be non-empty strings" % nw)
+        if len(set(acts)) != len(acts):
+            raise PackError("%s: duplicate action labels" % nw)
         fr = n["frequencies"]
         if not isinstance(fr, dict) or not fr:
             raise PackError("%s: frequencies missing" % nw)

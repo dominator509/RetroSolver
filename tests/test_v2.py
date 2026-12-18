@@ -325,6 +325,54 @@ class V2EffectiveStackTests(unittest.TestCase):
             validate_pack(q, allow_synthetic=True)
 
 
+class V2ActionLabelTests(unittest.TestCase):
+    """Decision-node action labels must be nonblank strings and unique within a node."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_blank_and_nonnumeric_labels_rejected(self):
+        for bad in ("", "   ", 123, None, ["FOLD"]):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["decision_nodes"][0]["actions"] = ["FOLD", bad]
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("actions must be non-empty strings", str(cm.exception), repr(bad))
+
+    def test_duplicate_labels_rejected_with_valid_vectors(self):
+        q = copy.deepcopy(self.p)
+        node = q["spots"][0]["decision_nodes"][0]
+        node["actions"] = ["FOLD", "FOLD"]
+        self.rehash(q)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(q, allow_synthetic=True)
+        self.assertIn("duplicate action labels", str(cm.exception))
+        # duplicates that differ only by surrounding whitespace are distinct labels (no normalization)
+        q2 = copy.deepcopy(self.p)
+        node2 = q2["spots"][0]["decision_nodes"][0]
+        node2["actions"] = ["FOLD", " FOLD "]
+        self.rehash(q2)
+        self.assertTrue(validate_pack(q2, allow_synthetic=True))
+
+    def test_valid_distinct_labels_pass_and_order_bytes_preserved(self):
+        q = copy.deepcopy(self.p)
+        node = q["spots"][0]["decision_nodes"][0]
+        labels = ["FOLD", "RAISE 500", " CALL ", "all-in"]
+        node["actions"] = list(labels)
+        node["frequencies"] = {c: [0.25, 0.25, 0.25, 0.25] for c in sorted(CLASSES)}
+        self.rehash(q)
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+        self.assertEqual(node["actions"], labels)
+        self.assertEqual(set(node["frequencies"]), set(CLASSES))
+        self.assertTrue(all(len(v) == len(labels) for v in node["frequencies"].values()))
+
+
 class V2TexasSolverExtractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
