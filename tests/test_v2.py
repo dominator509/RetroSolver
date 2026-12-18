@@ -373,6 +373,45 @@ class V2ActionLabelTests(unittest.TestCase):
         self.assertTrue(all(len(v) == len(labels) for v in node["frequencies"].values()))
 
 
+class V2ActionsContainerTests(unittest.TestCase):
+    """Decision-node actions must be a nonempty list before labels or vector lengths are checked."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_string_or_object_actions_rejected_with_valid_vectors(self):
+        for bad in ("FOLD", "FOLDRAISE", {"0": "FOLD", "1": "RAISE 500"}, 7, None):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["decision_nodes"][0]["actions"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("actions must be a nonempty list", str(cm.exception), repr(bad))
+
+    def test_empty_actions_list_rejected(self):
+        q = copy.deepcopy(self.p)
+        q["spots"][0]["decision_nodes"][0]["actions"] = []
+        self.rehash(q)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(q, allow_synthetic=True)
+        self.assertIn("actions must be a nonempty list", str(cm.exception))
+
+    def test_valid_ordered_lists_still_pass_as_is(self):
+        q = copy.deepcopy(self.p)
+        node = q["spots"][0]["decision_nodes"][0]
+        labels = ["FOLD", "RAISE 500"]
+        node["actions"] = list(labels)
+        self.rehash(q)
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+        self.assertEqual(node["actions"], labels)
+        self.assertEqual(list(node["frequencies"]["AA"]), [0.25, 0.75])
+
+
 class V2RunDateSourceTests(unittest.TestCase):
     """run_date_source must be a nonblank string label; no vocabulary, no normalization."""
 
