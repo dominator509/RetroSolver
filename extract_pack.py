@@ -47,6 +47,9 @@ def run(batch_dir, out_path, rej_path, pack_id=None, now=None, allow_synthetic=F
     if not isinstance(solver, dict):
         print("[error] manifest has no solver object", file=sys.stderr)
         return 1
+    if not all(isinstance(solver.get(k), str) and solver[k].strip() for k in ("name", "version")):
+        print("[error] manifest solver object needs non-empty string name and version", file=sys.stderr)
+        return 1
     spots = manifest.get("spots")
     if not isinstance(spots, list) or not spots:
         print("[error] manifest spots list is missing or empty", file=sys.stderr)
