@@ -227,6 +227,59 @@ class V2GeneratorMetadataTests(unittest.TestCase):
         self.assertIn("extra", q["generator"])
 
 
+class V2ProvenanceLabelTests(unittest.TestCase):
+    """provenance.output_file must be a nonblank string; the SHA-256 check stays separate."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_malformed_output_file_rejected(self):
+        for bad in (123, "   ", "", None, ["x"], {"f": 1}):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["provenance"]["output_file"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("provenance.output_file must be a non-empty string", str(cm.exception), repr(bad))
+        q = copy.deepcopy(self.p)
+        q["spots"][0]["provenance"].pop("output_file")
+        self.rehash(q)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(q, allow_synthetic=True)
+        self.assertIn("provenance.output_file must be a non-empty string", str(cm.exception))
+
+    def test_valid_labels_pass_and_are_preserved(self):
+        for good in ("run/out.txt", " spot-out.json ", "x"):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["provenance"]["output_file"] = good
+            self.rehash(q)
+            self.assertTrue(validate_pack(q, allow_synthetic=True))
+            self.assertEqual(q["spots"][0]["provenance"]["output_file"], good)
+
+    def test_sha256_check_unchanged(self):
+        q = copy.deepcopy(self.p)
+        q["spots"][0]["provenance"]["output_sha256"] = "not-hex"
+        self.rehash(q)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(q, allow_synthetic=True)
+        self.assertIn("provenance.output_sha256 must be sha256 hex", str(cm.exception))
+        q = copy.deepcopy(self.p)
+        q["spots"][0]["provenance"]["output_sha256"] = "  "
+        self.rehash(q)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(q, allow_synthetic=True)
+        self.assertIn("sha256", str(cm.exception))
+        q = copy.deepcopy(self.p)
+        q["spots"][0]["provenance"]["output_sha256"] = "0" * 64
+        self.rehash(q)
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+
+
 class V2TexasSolverExtractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
