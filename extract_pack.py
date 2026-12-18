@@ -60,6 +60,13 @@ def run(batch_dir, out_path, rej_path, pack_id=None, now=None, allow_synthetic=F
             if not isinstance(ms.get(k), str):
                 print("[error] spot %s: manifest lacks %s" % (ms["spot"]["spot_id"], k), file=sys.stderr)
                 return 1
+    seen_ids = set()
+    for ms in spots:
+        sid = ms["spot"]["spot_id"]
+        if sid in seen_ids:
+            print("[error] manifest lists duplicate spot_id: %s" % sid, file=sys.stderr)
+            return 1
+        seen_ids.add(sid)
     if "list_id" in manifest and not (isinstance(manifest["list_id"], str) and manifest["list_id"].strip()):
         print("[error] manifest list_id must be a non-empty string", file=sys.stderr)
         return 1
