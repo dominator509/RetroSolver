@@ -204,7 +204,11 @@ def _recompute_spot(spot, failures):
     for node in nodes:
         if not isinstance(node, dict):
             continue
-        path = "/".join(node.get("path") or []) or "<root>"
+        raw_path = node.get("path")
+        if isinstance(raw_path, list) and all(isinstance(x, str) for x in raw_path):
+            path = "/".join(raw_path) or "<root>"
+        else:
+            path = "<malformed path>"
         freqs = node.get("frequencies")
         if not isinstance(freqs, dict):
             continue
@@ -404,7 +408,10 @@ def _reach(nodes, path, key):
         idx = _resolve_action(entry, ancestor.get("actions"))
         if idx is None:
             return None
-        vec = (ancestor.get("frequencies") or {}).get(key)
+        anc_freqs = ancestor.get("frequencies")
+        if not isinstance(anc_freqs, dict):
+            return None
+        vec = anc_freqs.get(key)
         if not isinstance(vec, list) or idx >= len(vec) or not _num(vec[idx]):
             return None
         reach *= vec[idx]
@@ -535,6 +542,19 @@ def _compare_root_ev(sid, sa, sb, note_quarantine, note_warning):
                 "(> 2x combined SE %.4f)" % (sid, seat, abs(eva - evb), tol))
 
 
+def _malformed_frequencies(node):
+    """Describe a malformed frequencies map, or return None when it is a
+    dict of numeric lists. Used by the cross-check to quarantine rather
+    than crash on an unreadable node."""
+    fr = node.get("frequencies")
+    if not isinstance(fr, dict):
+        return "frequencies is not an object"
+    for k, v in fr.items():
+        if not isinstance(v, list) or not all(_num(x) for x in v):
+            return "entry %r is not a numeric list" % k
+    return None
+
+
 def _compare_spot(sid, sa, sb, note_quarantine, note_warning):
     id_a, id_b = _spot_identity(sa), _spot_identity(sb)
     if id_a is None or id_b is None or id_a != id_b:
@@ -558,6 +578,12 @@ def _compare_spot(sid, sa, sb, note_quarantine, note_warning):
     deep = {"weighted_sum": 0.0, "weight_total": 0.0, "worst": []}
     for path in sorted(set(nodes_a) & set(nodes_b)):
         na, nb = nodes_a[path], nodes_b[path]
+        bad = _malformed_frequencies(na) or _malformed_frequencies(nb)
+        if bad:
+            note_quarantine(
+                "spot %s: node %s has malformed frequencies (%s)"
+                % (sid, _fmt_path(path), bad))
+            continue
         if not _same_actions(na, nb):
             note_quarantine("spot %s: node %s action sets differ"
                             % (sid, _fmt_path(path)))
@@ -641,6 +667,8 @@ def _load_pack(path):
             pack = json.load(f)
     except OSError as e:
         return None, "cannot read %s: %s" % (path, e)
+    except UnicodeDecodeError as e:
+        return None, "%s is not valid UTF-8: %s" % (path, e)
     except json.JSONDecodeError as e:
         return None, "%s is not valid JSON: %s" % (path, e)
     if not isinstance(pack, dict):
