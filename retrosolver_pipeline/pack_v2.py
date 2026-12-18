@@ -109,6 +109,9 @@ def validate_spot(s, ev_mode):
         raise PackError("%s: board must have %d cards for %s" % (where, BOARD_LEN[st], st))
     if len(set(s["board"])) != len(s["board"]):
         raise PackError("%s: duplicate board card" % where)
+    sid = s["spot_id"]
+    if not isinstance(sid, str) or not sid.strip():
+        raise PackError("%s: spot_id must be a non-empty string" % where)
     if s["verification"] not in VERIFICATION:
         raise PackError("%s: verification must be one of %s" % (where, VERIFICATION))
     if "synthetic_test_data" in s and s["synthetic_test_data"] is not True:
@@ -205,7 +208,7 @@ def validate_pack(pack, check_hash=True, allow_synthetic=False):
     for k in ("pack_id", "created_at", "generator", "solver", "ev_mode", "source_sha256", "spot_count", "spots", "hash"):
         if k not in pack:
             raise PackError("pack missing %r" % k)
-    if not isinstance(pack["pack_id"], str) or not pack["pack_id"]:
+    if not isinstance(pack["pack_id"], str) or not pack["pack_id"].strip():
         raise PackError("pack_id must be a non-empty string")
     if not isinstance(pack["created_at"], str) or not pack["created_at"]:
         raise PackError("created_at must be a non-empty string")
@@ -232,6 +235,10 @@ def validate_pack(pack, check_hash=True, allow_synthetic=False):
             raise PackError("spot entry must be an object, got %s" % type(s).__name__)
     if not isinstance(pack["hash"], dict):
         raise PackError("hash must be an object")
+    for s in pack["spots"]:
+        sid = s.get("spot_id")
+        if not isinstance(sid, str) or not sid.strip():
+            raise PackError("spot %r: spot_id must be a non-empty string" % (sid,))
     ids = [s.get("spot_id") for s in pack["spots"]]
     if len(set(ids)) != len(ids):
         raise PackError("duplicate spot_id in pack")
