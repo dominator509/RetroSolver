@@ -373,6 +373,41 @@ class V2ActionLabelTests(unittest.TestCase):
         self.assertTrue(all(len(v) == len(labels) for v in node["frequencies"].values()))
 
 
+class V2RunDateSourceTests(unittest.TestCase):
+    """run_date_source must be a nonblank string label; no vocabulary, no normalization."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_missing_blank_whitespace_and_nonstring_rejected(self):
+        q = copy.deepcopy(self.p)
+        q["spots"][0].pop("run_date_source")
+        self.rehash(q)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(q, allow_synthetic=True)
+        self.assertIn("missing 'run_date_source'", str(cm.exception))
+        for bad in ("", "   ", 123, None, ["x"], {"t": 1}):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["run_date_source"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("run_date_source must be a non-empty string", str(cm.exception), repr(bad))
+
+    def test_valid_labels_pass_unchanged(self):
+        for good in ("run_finished_at.txt", "log.jsonl last row t", " synthetic-label ", "anything"):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["run_date_source"] = good
+            self.rehash(q)
+            self.assertTrue(validate_pack(q, allow_synthetic=True))
+            self.assertEqual(q["spots"][0]["run_date_source"], good)
+
+
 class V2TexasSolverExtractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
