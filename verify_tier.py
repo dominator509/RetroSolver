@@ -81,6 +81,8 @@ def load_manifest(batch_dir):
                 or not isinstance(m["spot"].get("spot_id"), str):
             return None, "manifest spot entry lacks a spot_id"
         sid = m["spot"]["spot_id"]
+        if not sid.strip():
+            return None, "manifest spot entry has an empty spot_id"
         if sid in seen:
             return None, "duplicate spot_id %r in manifest" % sid
         seen.add(sid)
