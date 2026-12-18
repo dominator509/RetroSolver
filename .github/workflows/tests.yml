@@ -9,3 +9,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: check committed sample packs
+        run: |
+          python3 verify_pack.py samples/v2/v2-sample-texassolver-turn.pack.json
+          python3 verify_pack.py samples/v2/v2-sample-donksolver-preflop.pack.json
+          python3 -m retrosolver_pipeline.validator_v2 samples/v2/v2-sample-texassolver-turn.pack.json
