@@ -84,6 +84,8 @@ def main(argv=None):
             solver = man.get("solver")
             if not isinstance(solver, dict):
                 print("[error] manifest has no solver object", file=sys.stderr); return 1
+            if not all(isinstance(solver.get(k), str) and solver[k].strip() for k in ("name", "version")):
+                print("[error] manifest solver object needs non-empty string name and version", file=sys.stderr); return 1
             if "list_id" in man and not (isinstance(man["list_id"], str) and man["list_id"].strip()):
                 print("[error] manifest list_id must be a non-empty string", file=sys.stderr); return 1
             want = a.spot or [m["spot"]["spot_id"] for m in mspots]
