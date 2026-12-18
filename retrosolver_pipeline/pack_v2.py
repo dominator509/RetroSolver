@@ -134,8 +134,9 @@ def validate_spot(s, ev_mode):
             raise PackError("%s: postflop frequencies are combo-keyed" % where)
         if not isinstance(s.get("ranges"), dict) or not s["ranges"].get("ip") or not s["ranges"].get("oop"):
             raise PackError("%s: postflop ranges ip/oop required" % where)
-    if not isinstance(s["stacks"], dict) or not _num(s["pot"]) or s["pot"] <= 0 or not _num(s["stacks"].get("effective_stack")):
-        raise PackError("%s: pot/stacks must be numbers" % where)
+    if not isinstance(s["stacks"], dict) or not _num(s["pot"]) or s["pot"] <= 0 \
+            or not _num(s["stacks"].get("effective_stack")) or s["stacks"]["effective_stack"] <= 0:
+        raise PackError("%s: pot/stacks must be finite positive numbers" % where)
     slv = s["solver"]
     if not (isinstance(slv, dict)
             and isinstance(slv.get("name"), str) and slv["name"].strip()

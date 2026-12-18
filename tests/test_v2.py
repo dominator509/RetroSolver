@@ -280,6 +280,51 @@ class V2ProvenanceLabelTests(unittest.TestCase):
         self.assertTrue(validate_pack(q, allow_synthetic=True))
 
 
+class V2EffectiveStackTests(unittest.TestCase):
+    """stacks.effective_stack must be finite and positive; pot rules and hashing unchanged."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_zero_negative_and_nonnumeric_rejected(self):
+        for bad in (0, 0.0, -1, -0.5, "8000", None, True, [8000]):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["stacks"]["effective_stack"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("pot/stacks must be finite positive numbers", str(cm.exception), repr(bad))
+
+    def test_nonfinite_rejected(self):
+        spot = copy.deepcopy(self.p["spots"][0])
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            s = copy.deepcopy(spot)
+            s["stacks"]["effective_stack"] = bad
+            with self.assertRaises(PackError) as cm:
+                pack_v2.validate_spot(s, "frequencies_only")
+            self.assertIn("pot/stacks must be finite positive numbers", str(cm.exception), repr(bad))
+
+    def test_valid_positive_integer_and_fractional_stacks_pass(self):
+        for good in (1, 8000, 1234.5):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["stacks"]["effective_stack"] = good
+            self.rehash(q)
+            self.assertTrue(validate_pack(q, allow_synthetic=True))
+            self.assertEqual(q["spots"][0]["stacks"]["effective_stack"], good)
+
+    def test_pot_rule_unchanged(self):
+        q = copy.deepcopy(self.p)
+        q["spots"][0]["pot"] = 0
+        self.rehash(q)
+        with self.assertRaises(PackError):
+            validate_pack(q, allow_synthetic=True)
+
+
 class V2TexasSolverExtractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
