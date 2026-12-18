@@ -185,6 +185,48 @@ class V2IdValidationTests(unittest.TestCase):
         self.assertIn("duplicate spot_id in pack", str(cm.exception))
 
 
+class V2GeneratorMetadataTests(unittest.TestCase):
+    """generator.name and generator.version must be nonblank strings; extras and stored values unchanged."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_malformed_generator_rejected(self):
+        for bad in ({"name": "t", "version": "   "},
+                    {"name": "   ", "version": "0"},
+                    {"name": " ", "version": " "},
+                    {"name": "t", "version": ""},
+                    {"name": "", "version": "0"},
+                    {"name": "t"},
+                    {"version": "0"},
+                    {"name": 123, "version": "0"},
+                    {"name": "t", "version": 123},
+                    {"name": "t", "version": ["0"]},
+                    None,
+                    "junk"):
+            q = copy.deepcopy(self.p)
+            q["generator"] = copy.deepcopy(bad)
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("generator must have non-empty name and version strings", str(cm.exception), repr(bad))
+
+    def test_valid_generator_with_extras_passes_and_is_unchanged(self):
+        q = copy.deepcopy(self.p)
+        gen = {"name": "tool", "version": "1.2.3", "extra": {"k": [1, 2]}}
+        q["generator"] = copy.deepcopy(gen)
+        self.rehash(q)
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+        self.assertEqual(q["generator"], gen)
+        self.assertEqual(compute_pack_hash(q), q["pack_hash"])
+        self.assertIn("extra", q["generator"])
+
+
 class V2TexasSolverExtractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
