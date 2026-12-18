@@ -43,9 +43,21 @@ def run(batch_dir, out_path, rej_path, pack_id=None, now=None, allow_synthetic=F
         if os.path.exists(p):
             print("[error] refusing to overwrite existing file: %s" % p, file=sys.stderr)
             return 1
-    solver = manifest["solver"]
+    solver = manifest.get("solver")
+    if not isinstance(solver, dict):
+        print("[error] manifest has no solver object", file=sys.stderr)
+        return 1
+    spots = manifest.get("spots")
+    if not isinstance(spots, list) or not spots:
+        print("[error] manifest spots list is missing or empty", file=sys.stderr)
+        return 1
+    for ms in spots:
+        if not isinstance(ms, dict) or not isinstance(ms.get("spot"), dict) \
+                or not isinstance(ms["spot"].get("spot_id"), str):
+            print("[error] manifest spot entry lacks a spot_id", file=sys.stderr)
+            return 1
     accepted, rejected = [], []
-    for ms in manifest["spots"]:
+    for ms in spots:
         sid = ms["spot"]["spot_id"]
         try:
             accepted.append(extract_spot(batch_dir, ms, solver, allow_synthetic, frequencies_only))
