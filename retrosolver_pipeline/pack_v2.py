@@ -143,10 +143,12 @@ def validate_spot(s, ev_mode):
         raise PackError("%s: solver name + version required" % where)
     if not isinstance(s["provenance"], dict):
         raise PackError("%s: provenance must be an object" % where)
-    for k in ("output_sha256", "output_file"):
-        if not s["provenance"].get(k):
-            raise PackError("%s: provenance.%s required" % (where, k))
-    if not isinstance(s["provenance"]["output_sha256"], str) or not HEX64.match(s["provenance"]["output_sha256"]):
+    pv = s["provenance"]
+    if not isinstance(pv.get("output_file"), str) or not pv["output_file"].strip():
+        raise PackError("%s: provenance.output_file must be a non-empty string" % where)
+    if not pv.get("output_sha256"):
+        raise PackError("%s: provenance.output_sha256 required" % where)
+    if not isinstance(pv["output_sha256"], str) or not HEX64.match(pv["output_sha256"]):
         raise PackError("%s: provenance.output_sha256 must be sha256 hex" % where)
     _check_convergence(s, where)
     if st == "preflop" and s["convergence"]["method"] != "root_ev_standard_error":
