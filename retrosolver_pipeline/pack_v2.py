@@ -171,8 +171,10 @@ def validate_spot(s, ev_mode):
         if n["actor"] not in ACTORS:
             raise PackError("%s: actor must be one of %s" % (nw, ACTORS))
         acts = n["actions"]
+        if not isinstance(acts, list) or not acts:
+            raise PackError("%s: actions must be a nonempty list" % nw)
         na = len(acts)
-        if na < 1 or not all(isinstance(a, str) and a.strip() for a in acts):
+        if not all(isinstance(a, str) and a.strip() for a in acts):
             raise PackError("%s: actions must be non-empty strings" % nw)
         if len(set(acts)) != len(acts):
             raise PackError("%s: duplicate action labels" % nw)
