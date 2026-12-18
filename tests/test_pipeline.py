@@ -346,6 +346,26 @@ class ExtractorTests(unittest.TestCase):
         self.assertIn("lacks a spot_id", log)
         self.assertFalse(os.path.exists(self.out))
 
+    def test_manifest_field_parity(self):
+        synthetic.write_spot_outputs(self.batch, self.sid, synthetic.synthetic_output())
+        man_path = os.path.join(self.batch, "manifest.json")
+        with open(man_path) as f:
+            man = json.load(f)
+        bad_id = copy.deepcopy(man); bad_id["list_id"] = 123
+        with open(man_path, "w") as f:
+            json.dump(bad_id, f)
+        rc, log = self.extract()
+        self.assertEqual(rc, 1, log)
+        self.assertIn("list_id", log)
+        self.assertFalse(os.path.exists(self.out))
+        no_input = copy.deepcopy(man); no_input["spots"][0].pop("input_file")
+        with open(man_path, "w") as f:
+            json.dump(no_input, f)
+        rc, log = self.extract()
+        self.assertEqual(rc, 1, log)
+        self.assertIn("lacks input_file", log)
+        self.assertFalse(os.path.exists(self.out))
+
 
 if __name__ == "__main__":
     unittest.main()
