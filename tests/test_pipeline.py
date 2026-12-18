@@ -310,6 +310,15 @@ class ExtractorTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("refusing to overwrite", log)
 
+    def test_bad_manifest_json(self):
+        synthetic.write_spot_outputs(self.batch, self.sid, synthetic.synthetic_output())
+        with open(os.path.join(self.batch, "manifest.json"), "w") as f:
+            f.write("{not json")
+        rc, log = self.extract()
+        self.assertEqual(rc, 1, log)
+        self.assertIn("manifest.json unparsable", log)
+        self.assertFalse(os.path.exists(self.out))
+
 
 if __name__ == "__main__":
     unittest.main()
