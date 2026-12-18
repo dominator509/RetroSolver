@@ -102,6 +102,9 @@ def validate_spot(s, ev_mode):
               "verification"):
         if k not in s:
             raise PackError("%s: missing %r" % (where, k))
+    rds = s["run_date_source"]
+    if not isinstance(rds, str) or not rds.strip():
+        raise PackError("%s: run_date_source must be a non-empty string" % where)
     st = s["street"]
     if st not in STREETS:
         raise PackError("%s: street must be one of %s" % (where, STREETS))
