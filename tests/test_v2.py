@@ -186,5 +186,73 @@ class V2HardeningTests(unittest.TestCase):
             self.assertEqual(rc, 0, log)
 
 
+class V2DonksolverExtractTests(unittest.TestCase):
+    """The donksolver extractor fails closed on malformed dumps and honours the synthetic marker."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
+        self.sid = "synthetic-preflop"
+        self.dump, self.run_dir = synthetic.write_donksolver_fixture(t, self.sid)
+        self.out = os.path.join(t, "v2-donk.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_cli(self, *extra):
+        return quiet(extract_pack_v2.main, ["donksolver", self.dump, self.run_dir, "--spot-id", self.sid,
+                                             "--out", self.out] + list(extra))
+
+    def test_synthetic_donksolver_dump(self):
+        rc, log = self.run_cli()
+        self.assertEqual(rc, 1, log)
+        self.assertIn("SYNTHETIC_DATA", log)
+        self.assertFalse(os.path.exists(self.out))
+        rc, log = self.run_cli("--allow-synthetic")
+        self.assertEqual(rc, 0, log)
+        with open(self.out) as f:
+            p = json.load(f)
+        s = p["spots"][0]
+        self.assertEqual((s["street"], s["hand_keying"], s["convergence"]["method"]),
+                         ("preflop", "class169", "root_ev_standard_error"))
+        self.assertEqual(s["convergence"]["worst_seat"], "BTN")
+        self.assertEqual(p["ev_mode"], "frequencies_only")
+        self.assertIs(s.get("synthetic_test_data"), True)
+        self.assertTrue(validate_pack(p, allow_synthetic=True))
+        with self.assertRaises(PackError):
+            validate_pack(p)
+
+    def test_malformed_dump_fails_closed(self):
+        with open(self.dump, "w") as f:
+            f.write("{not json")
+        rc, log = self.run_cli("--allow-synthetic")
+        self.assertEqual(rc, 1, log)
+        self.assertIn("dump is not valid JSON", log)
+        with open(self.dump, "w") as f:
+            json.dump([1, 2], f)
+        rc, log = self.run_cli("--allow-synthetic")
+        self.assertEqual(rc, 1, log)
+        self.assertIn("not an object", log)
+        with open(self.dump, "w") as f:
+            json.dump({"solver": {"name": "donksolver", "version": "0"}}, f)
+        rc, log = self.run_cli("--allow-synthetic")
+        self.assertEqual(rc, 1, log)
+        self.assertIn("files hash record", log)
+        os.remove(self.dump)
+        rc, log = self.run_cli("--allow-synthetic")
+        self.assertEqual(rc, 1, log)
+        self.assertIn("dump cannot be read", log)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_unrepresentable_timestamp_fails_closed(self):
+        with tempfile.TemporaryDirectory() as t:
+            dump, run_dir = synthetic.write_donksolver_fixture(t, self.sid, log_t=10 ** 20)
+            out = os.path.join(t, "v2-donk-ts.json")
+            rc, log = quiet(extract_pack_v2.main, ["donksolver", dump, run_dir, "--spot-id", self.sid,
+                                                   "--out", out, "--allow-synthetic"])
+            self.assertEqual(rc, 1, log)
+            self.assertIn("not a valid timestamp", log)
+            self.assertFalse(os.path.exists(out))
+
+
 if __name__ == "__main__":
     unittest.main()

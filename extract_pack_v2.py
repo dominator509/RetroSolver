@@ -2,7 +2,7 @@
 """Emit retrosolver.spot_pack.v2 packs. Never overwrites; nothing is filled in.
 
   python3 extract_pack_v2.py texassolver BATCH_DIR --out PACK.json [--spot ID ...] [--frequencies-only]
-  python3 extract_pack_v2.py donksolver DUMP.json RUN_DIR --spot-id ID --out PACK.json [--abstraction ABS.dab]
+  python3 extract_pack_v2.py donksolver DUMP.json RUN_DIR --spot-id ID --out PACK.json [--abstraction ABS.dab] [--allow-synthetic]
 
 Exit: 0 all requested spots accepted; 2 pack written with some rejects; 1 nothing written.
 """
@@ -33,6 +33,7 @@ def main(argv=None):
     k = sub.add_parser("donksolver"); k.add_argument("dump"); k.add_argument("run_dir")
     k.add_argument("--spot-id", required=True); k.add_argument("--out", required=True)
     k.add_argument("--abstraction"); k.add_argument("--pack-id")
+    k.add_argument("--allow-synthetic", action="store_true")
     a = ap.parse_args(argv)
     if os.path.exists(a.out):
         print("[error] refusing to overwrite %s" % a.out, file=sys.stderr); return 1
@@ -59,7 +60,7 @@ def main(argv=None):
                               file_sha256(man_path), "frequencies_only" if a.frequencies_only else "full")
             _write(a.out, pack)
             return 2 if rej else 0
-        spot = from_donksolver(a.dump, a.run_dir, a.spot_id, a.abstraction)
+        spot = from_donksolver(a.dump, a.run_dir, a.spot_id, a.abstraction, a.allow_synthetic)
         print("[accept] %s" % a.spot_id)
         pack = build_pack(a.pack_id or "v2-" + a.spot_id, now, GEN, spot["solver"], [spot], file_sha256(a.dump),
                           "frequencies_only")

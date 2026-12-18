@@ -69,3 +69,43 @@ def write_spot_outputs(batch_dir, spot_id, tree=None, log_values=(2.0, 0.4), std
     if finished_at is not None:
         with open(os.path.join(d, "run_finished_at.txt"), "x") as f:
             f.write(finished_at + "\n")
+
+
+def write_donksolver_fixture(t, spot_id="synthetic-preflop", log_t=1767225600):
+    """Write a SYNTHETIC donksolver dump + run dir under t; return (dump_path, run_dir)."""
+    import hashlib
+    from retrosolver_pipeline.pack_v2 import CLASSES
+    run = os.path.join(t, "donk_run")
+    os.makedirs(run, exist_ok=True)
+    cfg = "game=nlhe\nplayers=6\nsb=50\nbb=100\nstack=4000\nrake_pct=0\nrake_cap=0\nno_flop_no_drop=1\n"
+    rows = [{"t": log_t, "iterations": 10, "root_ev": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+             "root_ev_se": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]},
+            {"t": log_t, "iterations": 20, "root_ev": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+             "root_ev_se": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]}]
+    blobs = {
+        "config.txt": cfg.encode("utf-8"),
+        "log.jsonl": "".join(json.dumps(r) + "\n" for r in rows).encode("utf-8"),
+        "state.bin": b"SYNTHETIC TEST FIXTURE\n",
+        "policy.dpol": b"SYNTHETIC TEST FIXTURE\n",
+    }
+    for name, data in blobs.items():
+        with open(os.path.join(run, name), "wb") as f:
+            f.write(data)
+    node = {"node_id": "root", "path": [], "actor": "UTG", "actions": ["FOLD", "CALL 100"],
+            "kinds": [0, 1], "chips": [0, 100], "fracs": [0.0, 2.0],
+            "average_strategy_by_class": {c: [1.0, 0.0] for c in CLASSES}}
+    dump = {
+        SYNTHETIC: True,
+        "solver": {"name": "donksolver", "version": "0.0-synthetic"},
+        "files": {name: hashlib.sha256(data).hexdigest() for name, data in blobs.items()},
+        "config_text": cfg,
+        "iterations": 20,
+        "max_depth": 0,
+        "class_to_preflop_bucket": {"AA": 0},
+        "action_label_note": "SYNTHETIC fixture",
+        "decision_nodes": [node],
+    }
+    dump_path = os.path.join(t, "dump.json")
+    with open(dump_path, "w") as f:
+        json.dump(dump, f)
+    return dump_path, run
