@@ -104,7 +104,28 @@ class V2TexasSolverExtractTests(unittest.TestCase):
         self.assertEqual(rc, 1, log)
         self.assertFalse(os.path.exists(self.out))
 
-
+    def test_missing_or_bad_manifest_fails_closed(self):
+        synthetic.write_spot_outputs(self.batch, "synthetic-river-1", synthetic.synthetic_output(evs=False))
+        man_path = os.path.join(self.batch, "manifest.json")
+        with open(man_path) as f:
+            man = json.load(f)
+        man["schema"] = "retrosolver.batch_manifest.v0"
+        with open(man_path, "w") as f:
+            json.dump(man, f)
+        rc, log = quiet(extract_pack_v2.main, ["texassolver", self.batch, "--out", self.out, "--frequencies-only", "--allow-synthetic"])
+        self.assertEqual(rc, 1, log)
+        self.assertIn("manifest schema is not", log)
+        self.assertFalse(os.path.exists(self.out))
+        with open(man_path, "w") as f:
+            f.write("{not json")
+        rc, log = quiet(extract_pack_v2.main, ["texassolver", self.batch, "--out", self.out, "--frequencies-only", "--allow-synthetic"])
+        self.assertEqual(rc, 1, log)
+        self.assertIn("manifest.json unparsable", log)
+        os.remove(man_path)
+        rc, log = quiet(extract_pack_v2.main, ["texassolver", self.batch, "--out", self.out, "--frequencies-only", "--allow-synthetic"])
+        self.assertEqual(rc, 1, log)
+        self.assertIn("no manifest.json", log)
+        self.assertFalse(os.path.exists(self.out))
 
 class V2HardeningTests(unittest.TestCase):
     """The v2 checks fail closed on malformed input and on non-true synthetic markers."""
