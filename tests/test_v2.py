@@ -602,6 +602,73 @@ class V2SeatsContainerTests(unittest.TestCase):
         self.assertEqual(q["spots"][0]["positions"]["seats"], ["SB", "BB", "UTG", "HJ", "CO", "BTN"])
 
 
+class V2SeScopeTests(unittest.TestCase):
+    """convergence.se_scope must be a nonblank string for root_ev_standard_error only."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def exploitability_spot(self):
+        s = synthetic_preflop_spot()
+        s["street"] = "river"
+        s["board"] = ["Ah", "Kd", "2c", "3d", "4s"]
+        s["positions"] = {"ip": "BTN", "oop": "BB"}
+        s["hand_keying"] = "combo"
+        s["ranges"] = {"ip": ["QdJd"], "oop": ["QcJc"]}
+        s["convergence"] = {"method": "exploitability", "iterations": 100, "source": "synthetic",
+                            "exploitability_pct_of_pot": 0.5, "accuracy_target_pct_of_pot": 1.0,
+                            "met_target": True}
+        s["decision_nodes"] = [{"path": [], "actor": "ip", "actions": ["CHECK", "BET 100"],
+                                "frequencies": {"QdJd": [0.5, 0.5]}, "evs": None}]
+        return s
+
+    def test_missing_blank_and_nonstring_se_scope_rejected(self):
+        q = copy.deepcopy(self.p)
+        q["spots"][0]["convergence"].pop("se_scope")
+        self.rehash(q)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(q, allow_synthetic=True)
+        self.assertIn("se_scope must be a non-empty string", str(cm.exception))
+        for bad in ("", "   ", 123, None, ["x"], {"s": 1}, 0.5):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["convergence"]["se_scope"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("se_scope must be a non-empty string", str(cm.exception), repr(bad))
+
+    def test_valid_labels_preserved_byte_for_byte(self):
+        label = "donksolver log.jsonl last chunk: root EV and SE estimated on that chunk's deals only " \
+                "(Solver.solve resets the EV accumulator each chunk); Monte Carlo estimate, not an exploitability bound"
+        for good in ("chunk", " label ", label):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["convergence"]["se_scope"] = good
+            self.rehash(q)
+            self.assertTrue(validate_pack(q, allow_synthetic=True))
+            self.assertEqual(q["spots"][0]["convergence"]["se_scope"], good)
+
+    def test_committed_donksolver_sample_label_preserved(self):
+        path = os.path.join(HERE, "..", "samples", "v2", "v2-sample-donksolver-preflop.pack.json")
+        with open(path) as f:
+            p = json.load(f)
+        label = p["spots"][0]["convergence"]["se_scope"]
+        self.assertTrue(label.strip())
+        self.assertTrue(validate_pack(p, allow_synthetic=True))
+        self.assertEqual(p["spots"][0]["convergence"]["se_scope"], label)
+
+    def test_exploitability_pack_without_se_scope_still_passes(self):
+        s = self.exploitability_spot()
+        self.assertNotIn("se_scope", s["convergence"])
+        q = mk(s)
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+        self.assertNotIn("se_scope", q["spots"][0]["convergence"])
+
+
 class V2TexasSolverExtractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
