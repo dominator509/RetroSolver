@@ -477,6 +477,53 @@ class V2RunDateSourceTests(unittest.TestCase):
             self.assertEqual(q["spots"][0]["run_date_source"], good)
 
 
+class V2TimestampShapeTests(unittest.TestCase):
+    """pack created_at and spot run_date must be nonblank strings; no parsing or normalization."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_created_at_must_be_nonblank_string(self):
+        for bad in ("   ", "", 123, None, ["2026"], {"t": "x"}):
+            q = copy.deepcopy(self.p)
+            q["created_at"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("created_at must be a non-empty string", str(cm.exception), repr(bad))
+
+    def test_run_date_must_be_nonblank_string(self):
+        q = copy.deepcopy(self.p)
+        q["spots"][0].pop("run_date")
+        self.rehash(q)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(q, allow_synthetic=True)
+        self.assertIn("missing 'run_date'", str(cm.exception))
+        for bad in ("   ", "", 123, None, ["2026"], {"t": "x"}):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["run_date"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("run_date must be a non-empty string", str(cm.exception), repr(bad))
+
+    def test_valid_timestamps_pass_byte_for_byte(self):
+        q = copy.deepcopy(self.p)
+        created = "2026-01-01T00:00:00.123456Z"
+        run_date = "2026-11-17T23:53:34+00:00"
+        q["created_at"] = created
+        q["spots"][0]["run_date"] = run_date
+        self.rehash(q)
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+        self.assertEqual(q["created_at"], created)
+        self.assertEqual(q["spots"][0]["run_date"], run_date)
+
+
 class V2TexasSolverExtractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
