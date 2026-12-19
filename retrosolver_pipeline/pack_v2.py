@@ -129,7 +129,10 @@ def validate_spot(s, ev_mode):
     if not isinstance(pos, dict):
         raise PackError("%s: positions must be an object" % where)
     if st == "preflop":
-        if tbl["format"] != "6max" or tuple(pos.get("seats", ())) != SEATS_6MAX or pos.get("first_to_act") not in SEATS_6MAX:
+        seats = pos.get("seats")
+        if not isinstance(seats, list):
+            raise PackError("%s: preflop positions.seats must be a list of %s" % (where, SEATS_6MAX))
+        if tbl["format"] != "6max" or tuple(seats) != SEATS_6MAX or pos.get("first_to_act") not in SEATS_6MAX:
             raise PackError("%s: preflop 6-max needs positions.seats = %s and first_to_act" % (where, SEATS_6MAX))
         if s["hand_keying"] != "class169":
             raise PackError("%s: preflop frequencies must be keyed by the 169 hand classes" % where)

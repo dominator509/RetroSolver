@@ -558,6 +558,50 @@ class V2SolverSettingsTests(unittest.TestCase):
         self.assertEqual(compute_pack_hash(q2), q2["pack_hash"])
 
 
+class V2SeatsContainerTests(unittest.TestCase):
+    """Preflop positions.seats must be a JSON list before the ordered six-seat comparison."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_object_missing_and_wrong_type_rejected(self):
+        canonical_obj = {s: i for i, s in enumerate(pack_v2.SEATS_6MAX)}
+        bads = (canonical_obj, None, "SB,BB,UTG,HJ,CO,BTN", 7, ("SB", "BB", "UTG", "HJ", "CO", "BTN"))
+        for bad in bads:
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["positions"]["seats"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("positions.seats must be a list of", str(cm.exception), repr(bad))
+        q = copy.deepcopy(self.p)
+        q["spots"][0]["positions"].pop("seats")
+        self.rehash(q)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(q, allow_synthetic=True)
+        self.assertIn("positions.seats must be a list of", str(cm.exception))
+
+    def test_invalid_order_still_rejected(self):
+        q = copy.deepcopy(self.p)
+        q["spots"][0]["positions"]["seats"] = ["BB", "SB", "UTG", "HJ", "CO", "BTN"]
+        self.rehash(q)
+        with self.assertRaises(PackError) as cm:
+            validate_pack(q, allow_synthetic=True)
+        self.assertIn("preflop 6-max needs positions.seats", str(cm.exception))
+
+    def test_valid_ordered_array_passes_unchanged(self):
+        q = copy.deepcopy(self.p)
+        self.assertEqual(q["spots"][0]["positions"]["seats"], list(pack_v2.SEATS_6MAX))
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+        self.assertEqual(q["spots"][0]["positions"]["first_to_act"], "UTG")
+        self.assertEqual(q["spots"][0]["positions"]["seats"], ["SB", "BB", "UTG", "HJ", "CO", "BTN"])
+
+
 class V2TexasSolverExtractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
