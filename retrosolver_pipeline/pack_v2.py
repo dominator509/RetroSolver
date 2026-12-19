@@ -143,6 +143,8 @@ def validate_spot(s, ev_mode):
     if not isinstance(s["stacks"], dict) or not _num(s["pot"]) or s["pot"] <= 0 \
             or not _num(s["stacks"].get("effective_stack")) or s["stacks"]["effective_stack"] <= 0:
         raise PackError("%s: pot/stacks must be finite positive numbers" % where)
+    if not isinstance(s["solver_settings"], dict):
+        raise PackError("%s: solver_settings must be an object" % where)
     slv = s["solver"]
     if not (isinstance(slv, dict)
             and isinstance(slv.get("name"), str) and slv["name"].strip()

@@ -524,6 +524,40 @@ class V2TimestampShapeTests(unittest.TestCase):
         self.assertEqual(q["spots"][0]["run_date"], run_date)
 
 
+class V2SolverSettingsTests(unittest.TestCase):
+    """solver_settings must be a JSON object; contents stay opaque and untouched."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_null_list_and_scalars_rejected(self):
+        for bad in (None, [], ["x"], "junk", 5, True, 1.5):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["solver_settings"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("solver_settings must be an object", str(cm.exception), repr(bad))
+
+    def test_empty_object_and_opaque_nested_settings_pass_unchanged(self):
+        q = copy.deepcopy(self.p)
+        q["spots"][0]["solver_settings"] = {}
+        self.rehash(q)
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+        nested = {"raise": 0.5, "nested": {"x": [1, 2]}, "opaque": None}
+        q2 = copy.deepcopy(self.p)
+        q2["spots"][0]["solver_settings"] = copy.deepcopy(nested)
+        self.rehash(q2)
+        self.assertTrue(validate_pack(q2, allow_synthetic=True))
+        self.assertEqual(q2["spots"][0]["solver_settings"], nested)
+        self.assertEqual(compute_pack_hash(q2), q2["pack_hash"])
+
+
 class V2TexasSolverExtractTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
