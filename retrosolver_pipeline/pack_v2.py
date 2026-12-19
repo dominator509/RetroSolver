@@ -70,6 +70,9 @@ def _check_convergence(s, where):
     if not isinstance(c.get("iterations"), int) or c["iterations"] < 1:
         raise PackError("%s: convergence.iterations required" % where)
     if c["method"] == "root_ev_standard_error":
+        sc = c.get("se_scope")
+        if not isinstance(sc, str) or not sc.strip():
+            raise PackError("%s: se_scope must be a non-empty string" % where)
         seats = c.get("per_seat")
         if not isinstance(seats, list) or not seats:
             raise PackError("%s: per_seat root EV/SE required" % where)
