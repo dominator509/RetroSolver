@@ -102,6 +102,9 @@ def validate_spot(s, ev_mode):
               "verification"):
         if k not in s:
             raise PackError("%s: missing %r" % (where, k))
+    rd = s["run_date"]
+    if not isinstance(rd, str) or not rd.strip():
+        raise PackError("%s: run_date must be a non-empty string" % where)
     rds = s["run_date_source"]
     if not isinstance(rds, str) or not rds.strip():
         raise PackError("%s: run_date_source must be a non-empty string" % where)
@@ -224,7 +227,7 @@ def validate_pack(pack, check_hash=True, allow_synthetic=False):
             raise PackError("pack missing %r" % k)
     if not isinstance(pack["pack_id"], str) or not pack["pack_id"].strip():
         raise PackError("pack_id must be a non-empty string")
-    if not isinstance(pack["created_at"], str) or not pack["created_at"]:
+    if not isinstance(pack["created_at"], str) or not pack["created_at"].strip():
         raise PackError("created_at must be a non-empty string")
     gen = pack["generator"]
     if not (isinstance(gen, dict)
