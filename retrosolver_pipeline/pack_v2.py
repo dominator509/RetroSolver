@@ -164,10 +164,13 @@ def validate_spot(s, ev_mode):
     for n in nodes:
         if not isinstance(n, dict):
             raise PackError("%s: decision node entry must be an object" % where)
-        nw = "%s node %s" % (where, "/".join(n.get("path", [])) or "<root>")
         for k in ("path", "actor", "actions", "frequencies", "evs"):
             if k not in n:
-                raise PackError("%s: missing %r" % (nw, k))
+                raise PackError("%s: missing %r" % (where, k))
+        path = n["path"]
+        if not isinstance(path, list) or not all(isinstance(p, str) for p in path):
+            raise PackError("%s: path must be a list of strings" % where)
+        nw = "%s node %s" % (where, "/".join(path) or "<root>")
         if n["actor"] not in ACTORS:
             raise PackError("%s: actor must be one of %s" % (nw, ACTORS))
         acts = n["actions"]

@@ -412,6 +412,36 @@ class V2ActionsContainerTests(unittest.TestCase):
         self.assertEqual(list(node["frequencies"]["AA"]), [0.25, 0.75])
 
 
+class V2PathContainerTests(unittest.TestCase):
+    """Decision-node path must be a list of strings before it is formatted into diagnostics."""
+
+    def setUp(self):
+        self.p = mk(synthetic_preflop_spot())
+        self.assertTrue(validate_pack(self.p, allow_synthetic=True))
+
+    def rehash(self, p):
+        p["pack_hash"] = compute_pack_hash(p)
+        return p
+
+    def test_string_object_and_nonstring_members_rejected_cleanly(self):
+        for bad in ("FOLD", {"0": "FOLD"}, ["FOLD", 1], ["FOLD", None], 7, None):
+            q = copy.deepcopy(self.p)
+            q["spots"][0]["decision_nodes"][0]["path"] = bad
+            self.rehash(q)
+            with self.assertRaises(PackError) as cm:
+                validate_pack(q, allow_synthetic=True)
+            self.assertIn("path must be a list of strings", str(cm.exception), repr(bad))
+
+    def test_root_and_nonroot_paths_allowed_unchanged(self):
+        q = copy.deepcopy(self.p)
+        self.assertEqual(q["spots"][0]["decision_nodes"][0]["path"], [])
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+        q["spots"][0]["decision_nodes"][0]["path"] = ["FOLD", "RAISE 500"]
+        self.rehash(q)
+        self.assertTrue(validate_pack(q, allow_synthetic=True))
+        self.assertEqual(q["spots"][0]["decision_nodes"][0]["path"], ["FOLD", "RAISE 500"])
+
+
 class V2RunDateSourceTests(unittest.TestCase):
     """run_date_source must be a nonblank string label; no vocabulary, no normalization."""
 
